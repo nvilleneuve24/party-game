@@ -9,10 +9,15 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 - No build step; plain files loaded by `index.html` (layout only) + `style.css`:
   - `js/net.js` — connection layer (Supabase). Exposes `Net.init()`, `Net.openRoom(code)`.
   - `js/party.js` — party shell: start screen, rooms/codes, lobby, players & colours, turns, HUD/banner/toast/scoreboard, phone controller and control layouts (swipe pad).
+  - `js/sfx.js` — sound effects synthesized with Web Audio (no audio files); host only; mute saved in localStorage.
   - `js/games/golf.js` — golf module: course, drawing, physics, turn order, all golf wording. The header comment lists the module interface a new game must provide.
 - Phones are generic: host sends each phone its status text, whether its controls are on, and the layout name (`st.pv`, `st.dv`, `st.lay`); phones send gestures as presence `input` (+ `aim`).
 - Realtime channel is `party-<code>`.
-- Host mode: "Host on the big screen" → generates a room code, draws a random top-down golf hole on a canvas (fairway polyline, round green, blob-shaped water and bunkers), runs ball physics, turn order (farthest from the pin plays next), scoreboard. Temporary "Reset hole" / "New hole" buttons in the HUD for testing.
+- Host mode: "Host on the big screen" → generates a room code, draws a random top-down golf hole on a canvas (fairway polyline, round green, blob-shaped water and bunkers), runs ball physics, turn order (farthest from the pin plays next; ties → fewer strokes, then honours), scoreboard.
+- Golf rounds: 9 holes, card of two par 3s / five par 4s / two par 5s shuffled (par 36). Par 3 = tee moved up the map; par 5 = same map but full shots carry ×0.72 (`hole.k`), yardage divided by k. Pick up at 10 strokes (penalties count). Final scoreboard after hole 9, then "Play another round".
+- Wind per hole (0–15 mph, acceleration ≈7 units/s² per mph while airborne), shown as a badge on the course and in banner/phone text.
+- Replays: shots are recorded; holed from off the green or putts > 95 units replay at 0.55× speed.
+- Host menu (HUD "Menu" button): Reset hole, Skip hole, Add player here, Sound on/off, and tuning sliders defined by the game (`tunables`), saved per computer in localStorage `party-tune-golf`. Swing power sensitivity is sent to phones as `st.lo.full`.
 - Phone mode: "Join with my phone" → code + name → status line, aim ◀ ▶ buttons, swipe pad. Swipe = pull down then flick up. Flick speed → power, swipe angle → direction offset, swipe bend → curve/spin.
 - Local test player: "Add a player on this screen" lets the host swing with mouse/trackpad.
 - Physics constants are near the top of `js/games/golf.js` (`SURF`, `G`, `clubFor()`); clubs auto-pick by distance (driver / iron / wedge / putter on the green).
@@ -33,7 +38,7 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 ## Roadmap (from the shared build guide)
 
 1. **Project setup (done 2026-12-02):** repo + GitHub Pages; split `index.html` into a party shell (rooms, lobby, players, turns, scores, game picker, reconnect), a golf module, and the connection layer. Golf must play exactly as before.
-2. **Refine golf:** known issues from step 1 testing: penalties (water/OOB) skip the 10-stroke pick-up, so a ball can loop forever; ties in distance always go to whoever joined first; phone vibrates on every refresh while it's your turn. Then tune swing feel, wind, 9-hole rounds with par, sounds, short replays; hide test buttons behind a host menu.
+2. **Refine golf (built 2026-12-02, awaiting real-device testing):** fixed pick-up/penalty loop, tie order, repeated phone buzz; added host menu + tuning sliders, wind, 9-hole rounds with par, sounds, short replays; hide test buttons behind a host menu.
 3. **Tanks (game 2):** side-view artillery, destructible terrain, health bars, wind per turn, turn timer. Phone uses a "slingshot" control (drag back: direction = angle, length = power). Lobby game picker.
 4. **Private beta:** real name/branding, game nights, fix reconnects/late joiners/phones sleeping.
 5. **Ship:** pricing model, package host as desktop app, scale realtime as needed.
@@ -47,4 +52,5 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 ## Testing
 
 - Before handing off a change: syntax-check, then simulate host + phone (two browser pages; a BroadcastChannel mock of `window.supabase` works well) and play through join → tee off → swing → turn change.
+- Golf rules can be unit-tested in Node without a browser: load `js/games/golf.js` with `window=global` and a fake shell object (players Map, phase, turn, toast/nextTurn/push/banner/sfx stubs).
 - Then Nolan tests on real devices: reload host and every phone after each deploy.

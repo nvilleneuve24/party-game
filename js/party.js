@@ -14,12 +14,12 @@ let phase='lobby',turn=null;
 const players=new Map();
 
 // What the game module is allowed to see and call.
-const S={players,toast,nextTurn,push,banner:updateBanner,
+const S={players,toast,nextTurn,push,banner:updateBanner,sfx:n=>{if(mode==='host')Sfx.play(n)},
   get mode(){return mode},get turn(){return turn},
   get phase(){return phase},set phase(v){phase=v}};
-const game=Games.golf(S);
+const GAME='golf',game=Games[GAME](S);
 const W=game.words;
-$('#bTee').textContent=W.start;$('#bNext').textContent=W.next;$('#bReset').textContent=W.reset;$('#bNew').textContent=W.newRound;
+$('#bTee').textContent=W.start;$('#mReset').textContent=W.reset;$('#mSkip').textContent=W.newRound;
 
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
@@ -48,7 +48,7 @@ function removePlayer(id){players.delete(id);chips();lobbyList();if(turn===id&&p
 function nextTurn(){
   const id=game.pickNext();
   if(id===null){if(players.size){phase='done';turn=null;chips();showScores();push()}else phase='lobby';return}
-  turn=id;phase='turn';updateBanner();chips();push();
+  turn=id;phase='turn';updateBanner();chips();push();Sfx.play('turn');
 }
 function newRound(){
   game.newRound();const l=players.get('local');if(l)l.aim=0;
@@ -80,7 +80,7 @@ function updateBanner(){
 let tt;function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),1100)}
 function showScores(){
   const s=game.scores();
-  $('#scoreTitle').textContent=s.title;
+  $('#scoreTitle').textContent=s.title;$('#scoreSub').textContent=s.sub||'';$('#bNext').textContent=s.next||'Next';
   $('#scoreHead').innerHTML='<th>Player</th>'+s.cols.map(c=>`<th class="n">${esc(c)}</th>`).join('');
   $('#scoreBody').innerHTML=s.rows.map(r=>`<tr><td><span class="row" style="gap:8px"><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</span></td>${r.vals.map(v=>`<td class="n">${esc(v)}</td>`).join('')}</tr>`).join('');
   $('#scores').classList.add('on');$('#banner').classList.remove('on');
@@ -91,7 +91,7 @@ function showScores(){
 function push(){
   if(!rr||mode!=='host')return;
   const pv={};for(const id of players.keys())if(id!=='local')pv[id]=game.phoneView(id);
-  rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,
+  rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
     pv,dv:game.phoneView(null)}}).catch(()=>{});
 }
@@ -123,21 +123,38 @@ async function startHost(){
   setInterval(()=>{sync();push()},1000);
   push();
 }
-$('#bHost').onclick=startHost;
+$('#bHost').onclick=()=>{Sfx.unlock();startHost()};
 $('#bTee').onclick=()=>{$('#lobby').classList.remove('on');game.teeOff();nextTurn()};
 $('#bNext').onclick=newRound;
-$('#bReset').onclick=resetRound;
-$('#bNew').onclick=()=>{if($('#lobby').classList.contains('on')){game.regenerate();push();return}newRound()};
-$('#bLocal').onclick=()=>{if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=true};
+$('#bLocal').onclick=$('#mLocal').onclick=()=>{if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=$('#mLocal').disabled=true};
+
+/* ---------- host menu: test buttons, sound, tuning sliders ---------- */
+const menu=$('#menu');
+const setMenu=open=>{menu.hidden=!open;$('#bMenu').setAttribute('aria-expanded',open)};
+$('#bMenu').onclick=()=>setMenu(menu.hidden);$('#mClose').onclick=()=>setMenu(false);
+$('#mReset').onclick=()=>{resetRound();setMenu(false)};
+$('#mSkip').onclick=()=>{if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound();setMenu(false)};
+const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
+$('#mSound').onclick=()=>{Sfx.setMuted(!Sfx.muted);soundLbl();Sfx.play('turn')};
+// Tuning: sliders come from the game; values are saved on this computer.
+const TKEY='party-tune-'+GAME;let saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
+$('#tunes').innerHTML=(game.tunables||[]).map(t=>`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
+function applyTune(t,v,save){
+  v=clamp(+v,t.min,t.max);game.setTune(t.key,v);$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v;
+  if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
+}
+for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);$('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
+$('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
 addEventListener('keydown',e=>{
-  if(mode!=='host')return;const p=players.get('local');
+  if(mode!=='host')return;if(e.key==='Escape')setMenu(false);const p=players.get('local');
   if(p&&turn==='local'&&phase==='turn'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){p.aim=clamp(p.aim+(e.key==='ArrowLeft'?-3:3),-45,45);e.preventDefault()}
   if(phase==='done'&&(e.key===' '||e.key==='Enter')){e.preventDefault();newRound()}
 });
 
 /* ---------- control layout: swipe pad (phone + local player) ---------- */
 // Pull down then flick up. Returns p = power 0–1, a = sideways angle, c = curve −1…1 (or null if not a swing).
-function analyze(P){
+// full = flick speed (px per ms) that counts as 100% power; the game can tune it.
+function analyze(P,full=2.2){
   if(P.length<3)return null;let lo=0;for(let i=0;i<P.length;i++)if(P[i].y>=P[lo].y)lo=i;
   const F=P.slice(lo);if(F.length<2)return null;const a=F[0],b=F[F.length-1],dx=b.x-a.x,dy=b.y-a.y;
   if(dy>-35)return null;
@@ -145,7 +162,7 @@ function analyze(P){
   const v=Math.hypot(b.x-F[k].x,b.y-F[k].y)/Math.max(16,b.t-F[k].t);
   const len=Math.hypot(dx,dy);let cm=0;for(const q of F){const cr=(dx*(q.y-a.y)-dy*(q.x-a.x))/len;if(Math.abs(cr)>Math.abs(cm))cm=cr}
   let c=clamp(-cm/len*3,-1,1);if(Math.abs(c)<.12)c=0;
-  return{p:+clamp((v-.2)/2,.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
+  return{p:+clamp((v-.2)/(full-.2),.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
 }
 function swipePad(el,onSwing){
   const c=el.querySelector('canvas'),g=c.getContext('2d');let P=null,fadeT=0;
@@ -157,11 +174,11 @@ function swipePad(el,onSwing){
     const e=pts[pts.length-1];g.beginPath();g.arc(e.x-r.left,e.y-r.top,16,0,7);g.fillStyle=`rgba(255,255,255,${alpha})`;g.fill()};
   el.addEventListener('pointerdown',e=>{if(el.classList.contains('off'))return;el.setPointerCapture(e.pointerId);P=[{x:e.clientX,y:e.clientY,t:e.timeStamp}];cancelAnimationFrame(fadeT);draw(P,.9);e.preventDefault()});
   el.addEventListener('pointermove',e=>{if(!P)return;P.push({x:e.clientX,y:e.clientY,t:e.timeStamp});draw(P,.9)});
-  el.addEventListener('pointerup',()=>{if(!P)return;const pts=P;P=null;onSwing(analyze(pts));let a=.9;const f=()=>{a-=.04;draw(pts,Math.max(0,a));if(a>0)fadeT=requestAnimationFrame(f)};f()});
+  el.addEventListener('pointerup',()=>{if(!P)return;const pts=P;P=null;onSwing(pts);let a=.9;const f=()=>{a-=.04;draw(pts,Math.max(0,a));if(a>0)fadeT=requestAnimationFrame(f)};f()});
   el.addEventListener('pointercancel',()=>{P=null;draw(null)});
 }
 const describe=s=>`Power ${Math.round(s.p*100)}%${s.c>.15?' · fade right':s.c<-.15?' · draw left':''}`;
-swipePad($('#lpad'),s=>{if(!s){toast('Pull down, flick up');return}if(turn==='local'&&phase==='turn')game.onInput('local',s)});
+swipePad($('#lpad'),pts=>{const s=analyze(pts,game.layoutOpts().full);if(!s){toast('Pull down, flick up');return}if(turn==='local'&&phase==='turn')game.onInput('local',s)});
 
 function watchConn(el){
   let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
@@ -170,7 +187,7 @@ function watchConn(el){
 
 /* ---------- phone ---------- */
 // The phone knows no game rules: it shows the text and layout the host sends, and sends gestures back.
-let myPeer=null,pAim=0,lastRound=0,pName='';
+let myPeer=null,pAim=0,lastRound=0,pName='',pOpts={},wasActive=false;
 function phoneRender(){
   if(!rr)return;const pe=rr.peers();const me=pe.find(p=>p.isMe&&p.sameTab);if(me)myPeer=me.peer;
   const host=pe.find(p=>p.presence&&p.presence.role==='host'&&p.presence.code===code);
@@ -179,18 +196,18 @@ function phoneRender(){
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the host page open.`;pad.classList.add('off');return}
   if(st.round!==lastRound){lastRound=st.round;pAim=0;sendAim()}
   const mine=(st.pl||[]).find(x=>x.id===myPeer);
-  const v=(st.pv&&st.pv[myPeer])||st.dv||{t:'Hang tight',s:''};
+  const v=(st.pv&&st.pv[myPeer])||st.dv||{t:'Hang tight',s:''};pOpts=st.lo||{};
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · ${code}`;
   const active=!!v.a;
   pad.classList.toggle('off',!active);$('#aimL').disabled=$('#aimR').disabled=!active;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  if(active){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}
+  if(active&&!wasActive){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}wasActive=active;
 }
 function sendAim(){$('#aimLbl').textContent=pAim===0?'Aim: at the pin':`Aim: ${Math.abs(pAim)}° ${pAim<0?'left':'right'}`;if(rr)rr.presence({aim:pAim}).catch(()=>{})}
 $('#aimL').onclick=()=>{pAim=clamp(pAim-3,-45,45);sendAim()};
 $('#aimR').onclick=()=>{pAim=clamp(pAim+3,-45,45);sendAim()};
-swipePad($('#ppad'),s=>{
+swipePad($('#ppad'),pts=>{const s=analyze(pts,+pOpts.full||2.2);
   if(!s){$('#pfeed').textContent='Pull down first, then flick up fast.';return}
   $('#pfeed').textContent=describe(s);
   rr&&rr.presence({input:{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),...s}}).catch(()=>{$('#pfeed').textContent='Swing didn’t send. Try again.'});

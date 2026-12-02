@@ -31,7 +31,7 @@
   <div class="logo">Pocket<span>Tee</span></div>
   <div class="hole" id="holeLbl"></div>
   <div id="chips"></div>
-  <div class="row" style="gap:8px"><button class="alt sm" id="bReset"></button><button class="alt sm" id="bNew"></button></div>
+  <button class="alt sm" id="bMenu" aria-expanded="false" aria-controls="menu">Menu</button>
   <div class="joincode">Join code <b id="hudCode">----</b></div>
 </header>
 
@@ -50,11 +50,20 @@
 <section id="scores" class="layer">
   <div class="card">
     <h2 style="font-size:26px" id="scoreTitle"></h2>
+    <p class="note" id="scoreSub" style="margin-top:6px"></p>
     <table><thead><tr id="scoreHead"></tr></thead><tbody id="scoreBody"></tbody></table>
     <button class="go" id="bNext" style="width:100%"></button>
   </div>
 </section>
 
+<aside id="menu" class="card" hidden aria-label="Host menu">
+  <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Host menu</h2><button class="alt sm" id="mClose" aria-label="Close menu">✕</button></div>
+  <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="mReset"></button><button class="alt sm" id="mSkip"></button><button class="alt sm" id="mLocal">Add player here</button></div>
+  <div class="row tgl"><span>Sound</span><button class="alt sm" id="mSound"></button></div>
+  <h3>Tuning</h3>
+  <div id="tunes"></div>
+  <button class="alt sm" id="mDefaults" style="margin-top:10px">Reset tuning to defaults</button>
+</aside>
 <div id="banner"><div class="big" id="bnTitle"></div><div class="note" id="bnSub"></div><div class="meter"><i id="bnMeter"></i></div></div>
 <div id="toast"></div>
 <div id="lpad" class="pad"><canvas></canvas><div class="hint">Swipe here<br>← → to aim</div></div>
@@ -72,6 +81,7 @@
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
 <script src="js/net.js"></script>
+<script src="js/sfx.js"></script>
 <script src="js/games/golf.js"></script>
 <script src="js/party.js"></script>
 </body></html>
