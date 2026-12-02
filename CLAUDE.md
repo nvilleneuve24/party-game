@@ -22,8 +22,8 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 
 ## Hosting
 
-- Currently deployed by hand to Netlify Drop.
-- Plan: GitHub repo `pocket-tee` (public) + GitHub Pages; custom domain later.
+- GitHub repo `nvilleneuve24/party-game` (public), served by GitHub Pages from `main` (root): https://nvilleneuve24.github.io/party-game/ — pushing to `main` redeploys (takes ~1 min).
+- Folder was renamed from `pocket-tee` to `party-game`. Custom domain later. (Older Netlify Drop deploy is no longer the main link.)
 
 ## Roadmap (from the shared build guide)
 
