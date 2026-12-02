@@ -29,6 +29,9 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const rnd=(a,b)=>a+Math.random()*(b-a);
 // World size, gravity, holes per round, stroke limit before a player picks up. 2 world units = 1 yard.
 const W=1000,H=560,G=600,HOLES=9,PICKUP=10;
+// Tree heights (same units as ball height). A full driver peaks at about 70 and is above 45 for the middle
+// ~60% of its flight, so it clears a course tree unless the tree is right in front of you or right where it lands.
+const TREE_H=45,BIG_TREE_H=58;
 // How each surface treats the ball: land = speed kept on landing, dec = rolling slowdown per second.
 const SURF={fairway:{land:.45,dec:170},rough:{land:.25,dec:330},sand:{land:.05,dec:700},green:{land:.35,dec:95}};
 // Clubs. hv = ball speed at 100%, vz = launch height speed. Full-power carry: Driver 220 yds, Wedge 120 yds.
@@ -157,7 +160,7 @@ function addHazard(h,type,zone,fallback=true){
       for(let i=0;i<6;i++){const sd=i%2?1:-1,off=i===5?fw/2-10:fw/2+rnd(10,h.rough-14),dl=rnd(-80,80),r=rnd(20,27)*k;
         const x=q.x+q.n.x*off*sd+q.t.x*dl,y=q.y+q.n.y*off*sd+q.t.y*dl;
         if(Math.hypot(x-h.tee.x,y-h.tee.y)>90&&Math.hypot(x-h.gc.x,y-h.gc.y)>h.gR+30&&h.trees.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+10))
-          h.trees.push({x,y,r,h:55,s:rnd(0,6.28),dark:false})}
+          h.trees.push({x,y,r,h:TREE_H,s:rnd(0,6.28),dark:false})}
       return true;
     }
   }
@@ -182,7 +185,7 @@ function placeTrees(h,th){
     if(h.streams.some(st=>polyDist(st.pts,{x,y})<st.w/2+r))return false;
     return out.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+gap);
   };
-  const add=(x,y,r,gap,dark)=>{if(fits(x,y,r,gap)){out.push({x,y,r,h:55,s:rnd(0,6.28),dark});return true}return false};
+  const add=(x,y,r,gap,dark)=>{if(fits(x,y,r,gap)){out.push({x,y,r,h:dark?55:TREE_H,s:rnd(0,6.28),dark});return true}return false};
   const side=off=>{const q=along(P,rnd(.05,.95)*h.L),sd=Math.random()<.5?-1:1;return{x:q.x+q.n.x*off*sd,y:q.y+q.n.y*off*sd}};
   let n=0;for(let i=0;i<400&&n<want;i++){const r=rnd(20,28)*k,q=side(h.fw/2+rnd(14,Math.max(16,h.rough-r*.6)));if(add(q.x,q.y,r,26,false))n++}
   if(!th.forest)return;
@@ -291,7 +294,7 @@ function drawCourse(){if(!hole.art)hole.art=paintCourse(hole);ctx.drawImage(hole
 // Top-down tree: shadow, canopy of a few overlapping circles, a highlight.
 // Forest trees out of bounds are drawn darker so they sit back.
 function drawTree(t){
-  ctx.beginPath();ctx.ellipse(t.x+7,t.y+6,t.r*1.05,t.r*.9,0,0,7);ctx.fillStyle='rgba(0,0,0,.28)';ctx.fill();
+  const sh=(t.h||TREE_H)*.15;ctx.beginPath();ctx.ellipse(t.x+sh,t.y+sh*.85,t.r*1.05,t.r*.9,0,0,7);ctx.fillStyle='rgba(0,0,0,.28)';ctx.fill();
   for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.38,t.y+Math.sin(a)*t.r*.38,t.r*.66,t.dark?'#0c240e':'#123816')}
   for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.36,t.y+Math.sin(a)*t.r*.36,t.r*.56,t.dark?'#1d4d21':'#2f7d34')}
   circle(t.x,t.y,t.r*.6,t.dark?'#245a28':'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
@@ -319,7 +322,7 @@ function blobPath(b,k=1,dx=0,dy=0){
 function circle(x,y,r,f){ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=f;ctx.fill()}
 function drawBall(x,y,z,col,label,pulse){
   ctx.beginPath();ctx.ellipse(x+z*.25,y+z*.12,6,4,0,0,7);ctx.fillStyle='rgba(0,0,0,.35)';ctx.fill();
-  const by=y-z*.35,r=6+z*.025;
+  const by=y-z*.35,r=6+z*.04;
   if(pulse){ctx.beginPath();ctx.arc(x,by,r+6+Math.sin(performance.now()/180)*3,0,7);ctx.strokeStyle=col;ctx.lineWidth=2;ctx.stroke()}
   circle(x,by,r+2.5,col);circle(x,by,r,'#fff');
   if(label){ctx.font='700 15px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(label,x,by-r-10);ctx.fillStyle='#fff';ctx.fillText(label,x,by-r-10)}
@@ -332,6 +335,9 @@ function render(g){
   if(build){if(build.stage!=='shape')for(const t of hole.trees)drawTree(t);drawBuild();return}
   const turn=S.turn,aiming=S.phase==='turn',cur=players.get(turn);
   for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
+  // A ball that's down inside a tree's canopy is drawn under the leaves; above the treetop it's drawn over them.
+  const fp=fly&&players.get(fly.id),inLeaves=fly&&fly.z>0&&hole.trees.some(t=>fly.z<=t.h&&Math.hypot(fly.x-t.x,fly.y-t.y)<t.r);
+  if(inLeaves)drawBall(fly.x,fly.y,fly.z,fp?fp.color:'#fff','',false);
   for(const t of hole.trees)drawTree(t);
   // Aim line once a club is picked (drawn above trees so it's never hidden): dashed to the club's full-power distance.
   if(S.mode==='host'&&aiming&&cur&&cur.club){const c=clubAt(cur.club,cur.ball),a=aimDir(cur),reach=maxYds(cur.club,cur.ball)*2*hole.k;
@@ -340,7 +346,7 @@ function render(g){
     ctx.beginPath();ctx.arc(ex,ey,10,0,7);ctx.strokeStyle='#fff';ctx.stroke();
     ctx.font='700 13px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.55)';const lb=`${c.n} 100%`;ctx.strokeText(lb,ex,ey-16);ctx.fillStyle='#fff';ctx.fillText(lb,ex,ey-16)}
   drawPin();
-  if(fly){drawTrail(fly.trail,.55);const p=players.get(fly.id);drawBall(fly.x,fly.y,fly.z,p?p.color:'#fff','',false)}
+  if(fly){drawTrail(fly.trail,.55);if(!inLeaves)drawBall(fly.x,fly.y,fly.z,fp?fp.color:'#fff','',false)}
   if(replay)drawReplay();
 }
 function update(dt){
@@ -386,10 +392,16 @@ function step(dt){
     if(sp>1){const k=f.spin*190*dt/sp,vx=f.vx;f.vx-=f.vy*k;f.vy+=vx*k}
     const w=windVec();f.vx+=w.x*dt;f.vy+=w.y*dt;
     f.x+=f.vx*dt;f.y+=f.vy*dt;f.z+=f.vz*dt;f.vz-=G*dt;
-    // A low ball flying into a tree's canopy loses nearly all its speed and drops.
-    for(const t of hole.trees){if(f.skip.has(t)||f.z>t.h||Math.hypot(f.x-t.x,f.y-t.y)>t.r)continue;
-      f.skip.add(t);f.tree=true;S.sfx('leaves');
-      f.vx=-f.vx*rnd(.05,.18)+rnd(-25,25);f.vy=-f.vy*rnd(.05,.18)+rnd(-25,25);f.vz=Math.min(f.vz,0)*.3}
+    // Flying into a canopy below the treetop. Clipping the outer branches or the top: the ball keeps going,
+    // slowed and knocked a little off line. Hitting the thick middle: it drops nearly straight down under the tree.
+    // Either way it never bounces back toward you.
+    for(const t of hole.trees){const d=Math.hypot(f.x-t.x,f.y-t.y);if(f.skip.has(t)||f.z>t.h||d>t.r)continue;
+      f.skip.add(t);S.sfx('leaves');
+      // How close its path passes to the trunk (not where it first touched the leaves) decides clip vs hit.
+      const miss=Math.abs((t.x-f.x)*f.vy-(t.y-f.y)*f.vx)/Math.max(1,Math.hypot(f.vx,f.vy));
+      if(miss>t.r*.55||f.z>t.h*.8){const keep=rnd(.45,.7),turn=rnd(-.25,.25),c=Math.cos(turn),s=Math.sin(turn),vx=f.vx;
+        f.vx=(vx*c-f.vy*s)*keep;f.vy=(vx*s+f.vy*c)*keep;if(f.vz>0)f.vz*=.5;if(!f.tree)f.tree='clip'}
+      else{f.vx=f.vx*rnd(.03,.1)+rnd(-12,12);f.vy=f.vy*rnd(.03,.1)+rnd(-12,12);f.vz=Math.min(f.vz,0)*.3;f.tree='hit'}}
     if(f.z<=0){f.z=0;f.air=false;const s=surf(f.x,f.y);
       if(s==='water'||s==='oob')return penalty(s);
       S.sfx(s==='sand'?'sand':'thud');
@@ -401,7 +413,7 @@ function step(dt){
     if(sp>0){f.vx*=ns/sp;f.vy*=ns/sp;const k=f.spin*25*dt/Math.max(sp,1),vx=f.vx;f.vx-=f.vy*k;f.vy+=vx*k}
     // Rolling into a trunk bounces off it.
     for(const t of hole.trees){const dx=f.x-t.x,dy=f.y-t.y,d=Math.hypot(dx,dy),tr=t.r*.3;
-      if(d<tr&&d>0){const nx=dx/d,ny=dy/d,dot=f.vx*nx+f.vy*ny;if(dot<0){f.vx=(f.vx-2*dot*nx)*.5;f.vy=(f.vy-2*dot*ny)*.5;f.x=t.x+nx*tr;f.y=t.y+ny*tr;f.tree=true;S.sfx('thud')}}}
+      if(d<tr&&d>0){const nx=dx/d,ny=dy/d,dot=f.vx*nx+f.vy*ny;if(dot<0){f.vx=(f.vx-2*dot*nx)*.5;f.vy=(f.vy-2*dot*ny)*.5;f.x=t.x+nx*tr;f.y=t.y+ny*tr;f.tree='hit';S.sfx('thud')}}}
     f.x+=f.vx*dt;f.y+=f.vy*dt;
     if(Math.hypot(f.x-hole.cup.x,f.y-hole.cup.y)<7&&ns<120)return holed();
     if(ns<3)return settle();
@@ -435,7 +447,7 @@ function holed(){
   finishShot(m);
 }
 function settle(){const p=players.get(fly.id);let m='';if(p){p.ball={x:fly.x,y:fly.y};
-  if(p.strokes>=PICKUP){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':'';if(fly.tree)m=m?`Off the tree · ${m.toLowerCase()}`:'Off the tree'}}
+  if(p.strokes>=PICKUP){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':'';if(fly.tree){const t=fly.tree==='clip'?'Through the branches':'Into the tree';m=m?`${t} · ${m.toLowerCase()}`:t}}}
   fly=null;S.phase='busy';if(m)S.toast(m);S.push();later(S.nextTurn,m?1100:600)}
 
 /* ---------- rounds and turns ---------- */
@@ -594,14 +606,21 @@ function buildTick(){
 // Turn placements into real hazards (the exact shapes previewed). Plain bunkers/trees already on the hole
 // that a new hazard covers are cleared away; players' own hazards never overlap (checked when placed).
 function realizeHazards(){
-  const h=hole;
+  const h=hole,moved=[];
   for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
     h.sand=h.sand.filter(o=>o.player||!touches(sh,{b:o},2));
-    h.trees=h.trees.filter(t=>t.dark||t.player||!touches(sh,{x:t.x,y:t.y,r:t.r},2));
-    if(sh.type==='tree')h.trees.push({x:sh.x,y:sh.y,r:sh.r,h:70,s:rnd(0,6.28),dark:false,player:true});
+    h.trees=h.trees.filter(t=>{if(t.dark||t.player||!touches(sh,{x:t.x,y:t.y,r:t.r},2))return true;moved.push(t);return false});
+    if(sh.type==='tree')h.trees.push({x:sh.x,y:sh.y,r:sh.r,h:BIG_TREE_H,s:rnd(0,6.28),dark:false,player:true});
     else if(sh.type==='bunker'){sh.b.player=true;h.sand.push(sh.b)}
     else if(sh.type==='pond')h.waters.push(sh.b);
     else h.streams.push(sh.st)}
+  // Course trees a new hazard landed on aren't lost: each moves to the nearest clear spot in the rough.
+  const P=h.pts,ok=c=>inPlay(h,c.x,c.y)&&P.every((q,j)=>j===P.length-1||segDist(c,q,P[j+1])>h.fw/2+4)
+    &&Math.hypot(c.x-h.tee.x,c.y-h.tee.y)>90&&Math.hypot(c.x-h.gc.x,c.y-h.gc.y)>h.gR+30
+    &&!h.waters.some(b=>touches(c,{b}))&&!h.sand.some(b=>touches(c,{b}))&&!h.streams.some(st=>touches(c,{st}))
+    &&h.trees.every(o=>Math.hypot(o.x-c.x,o.y-c.y)>o.r+c.r+6);
+  for(const t of moved)for(let i=0;i<500;i++){const d=20+i*.7,a=rnd(0,6.28),c={x:t.x+Math.cos(a)*d,y:t.y+Math.sin(a)*d,r:t.r};
+    if(ok(c)){h.trees.push({...t,x:c.x,y:c.y});break}}
   h.art=null;
 }
 function finishBuild(){
