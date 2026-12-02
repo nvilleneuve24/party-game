@@ -6,7 +6,7 @@
    A game module is a function that receives the shell (S) and returns:
      words         labels for the shell's buttons/messages
      layout        which phone controls to show ('swipe' = choices + aim buttons + swipe pad)
-     layoutOpts()  settings for that control (swipe: flick speed for full power)
+     layoutOpts()  settings for that control (swipe: pull length for full power, share of pad height)
      tunables      sliders for the host menu: [{key,label,min,max,step,def,fmt}]; setTune(key,v)
      W, H          size of the game world in canvas units
      render(ctx)   draw the world (canvas is already scaled to W×H)
@@ -43,12 +43,13 @@ const CLUB=Object.fromEntries(CLUBS.map(c=>[c.id,c]));
 const LIE={rough:{driver:.6,wedge:.8,putter:1},sand:{driver:.35,wedge:.8,putter:.4}};
 // Host-menu sliders.
 const tunables=[
-  {key:'full',label:'Swipe speed for full power',min:1,max:3.5,step:.1,def:2.2,fmt:v=>v<1.8?`${v.toFixed(1)} (easy)`:v>2.6?`${v.toFixed(1)} (hard)`:v.toFixed(1)},
+  // How far you pull down (as a share of the swing pad's height) for 100% power.
+  {key:'pull',label:'Pull length for full power',min:.3,max:.85,step:.05,def:.55,fmt:v=>`${Math.round(v*100)}% of pad`},
   {key:'dist',label:'Shot distance',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'putt',label:'Putt strength',min:.6,max:1.4,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'curve',label:'Curve from bent swipes',min:0,max:2,step:.1,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'wind',label:'Wind strength',min:0,max:2,step:.1,def:1,fmt:v=>v===0?'off':`${Math.round(v*100)}%`},
-  {key:'build',label:'Players build each hole',toggle:true,min:0,max:1,step:1,def:1,fmt:v=>v?'On':'Off'}
+  {key:'build',label:'Players build each hole',lobby:true,desc:'Before every hole, everyone picks the length, wind, theme or a hazard on their phone.',toggle:true,min:0,max:1,step:1,def:1,fmt:v=>v?'On':'Off'}
 ];
 const T={};for(const t of tunables)T[t.key]=t.def;
 const players=S.players;
@@ -618,7 +619,7 @@ function phoneView(id){
 hole=makeHole(randomCfg(card[0]));  // first hole (built here, after all helpers exist)
 return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
-  layout:'swipe',layoutOpts:()=>({full:T.full}),
+  layout:'swipe',layoutOpts:()=>({pull:T.pull}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
   W,H,render,update,newPlayer,pickNext,onTurn,onInput,
   teeOff,newRound,resetRound,regenerate,onSetupInput,

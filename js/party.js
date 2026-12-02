@@ -137,7 +137,7 @@ function push(){
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
     pv,dv:decorate(game.phoneView(null),null,lead),
-    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
+    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 async function startHost(){
   mode='host';$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();resize();
@@ -203,26 +203,35 @@ $('#tunes').innerHTML=(game.tunables||[]).map(t=>t.toggle?`<div class="row tgl">
   :`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
 function applyTune(t,v,save){
   v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;
+  const lo=$('#lo-'+t.key);if(lo){lo.textContent=t.fmt?t.fmt(v):v;lo.classList.toggle('on',!!v)}
   if(t.toggle)$('#tr-'+t.key).textContent=t.fmt?t.fmt(v):v;else{$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v}
   if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
 }
+// Pre-match settings (tunables marked lobby) also show on the lobby card.
+$('#lobbyOpts').innerHTML=(game.tunables||[]).filter(t=>t.lobby).map(t=>`<div class="opt"><div><b>${esc(t.label)}</b><small>${esc(t.desc||'')}</small></div><button class="alt" id="lo-${t.key}"></button></div>`).join('');
+for(const t of (game.tunables||[]).filter(t=>t.lobby))$('#lo-'+t.key).onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);
 for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);
   if(t.toggle)$('#tr-'+t.key).onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else $('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
 $('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
 
 /* ---------- control layout: swipe pad ---------- */
-// Pull down then flick up. Returns p = power 0–1, a = sideways angle, c = curve −1…1 (or null if not a swing).
-// full = flick speed (px per ms) that counts as 100% power; the game can tune it.
-function analyze(P,full=2.2){
-  if(P.length<3)return null;let lo=0;for(let i=0;i<P.length;i++)if(P[i].y>=P[lo].y)lo=i;
-  const F=P.slice(lo);if(F.length<2)return null;const a=F[0],b=F[F.length-1],dx=b.x-a.x,dy=b.y-a.y;
-  if(dy>-35)return null;
-  let k=F.length-1;while(k>0&&b.t-F[k].t<90)k--;
-  const v=Math.hypot(b.x-F[k].x,b.y-F[k].y)/Math.max(16,b.t-F[k].t);
-  const len=Math.hypot(dx,dy);let cm=0;for(const q of F){const cr=(dx*(q.y-a.y)-dy*(q.x-a.x))/len;if(Math.abs(cr)>Math.abs(cm))cm=cr}
+// The swing: pull DOWN to set power (how far you pull; pullPx = 100%), then flick UP to hit.
+// The upward stroke is accuracy: its angle off straight-up aims the ball off-line, its bend curves it.
+// Speed doesn't matter. Letting go without flicking up cancels the swing.
+// Returns {p,a,c} (power 0–1, angle in radians, curve −1…1) or {err:'pull'|'flick'}.
+function analyze(P,pullPx){
+  if(P.length<2)return{err:'pull'};
+  let lo=0;for(let i=0;i<P.length;i++)if(P[i].y>=P[lo].y)lo=i;
+  const depth=P[lo].y-P[0].y;if(depth<15)return{err:'pull'};
+  const F=P.slice(lo);let ti=0;F.forEach((q,i)=>{if(q.y<F[ti].y)ti=i});
+  const a=F[0],b=F[ti],rise=a.y-b.y;if(rise<Math.max(30,depth*.3))return{err:'flick'};
+  const S=F.slice(0,ti+1),dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+  let cm=0;for(const q of S){const cr=(dx*(q.y-a.y)-dy*(q.x-a.x))/len;if(Math.abs(cr)>Math.abs(cm))cm=cr}
   let c=clamp(-cm/len*3,-1,1);if(Math.abs(c)<.12)c=0;
-  return{p:+clamp((v-.2)/(full-.2),.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
+  return{p:+clamp(depth/pullPx,.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
 }
+// How far off-line the ball starts, in degrees (matches the host's ±0.8 × 0.35 mapping).
+const lineTxt=a=>{const d=clamp(a,-.8,.8)*.35*180/Math.PI;return Math.abs(d)<1?'on line':`${Math.abs(d).toFixed(0)}° ${d>0?'right':'left'}`};
 const curveTxt=c=>c>.6?'slices right':c>.15?'fades right':c<-.6?'hooks left':c<-.15?'draws left':'straight';
 const powColor=p=>p<.5?'#8fe36b':p<.85?'#ffd23f':'#ff4338';
 // Small flight picture from numbers the host sends: {air:[landX,height], hops:[[x,h],…], roll:x} on a 0–100 track.
@@ -256,25 +265,45 @@ function Controller(root,send,{phone=false}={}){
   const size=()=>{const r=pad.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);cvs.width=r.width*d;cvs.height=r.height*d;g.setTransform(d,0,0,d,0,0);draw()};
   new ResizeObserver(size).observe(pad);
   const line=(pts,col,w,dash)=>{if(pts.length<2)return;g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=w;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));g.stroke();g.setLineDash([])};
+  const pullPx=()=>pad.getBoundingClientRect().height*(+opts.pull||.55);
+  const label=(txt,x,y,col)=>{g.font='800 12px Barlow,sans-serif';g.textAlign='right';g.fillStyle=col;g.fillText(txt,x,y)};
+  // Guide lines from where the finger went down: Pin (how far to pull for the pin) and 100%.
+  function guides(P0,pin,w){
+    const full=P0.y+pullPx();
+    g.setLineDash([5,6]);g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=2;g.beginPath();g.moveTo(10,full);g.lineTo(w-10,full);g.stroke();label('100%',w-12,full-6,'rgba(255,255,255,.8)');
+    if(pin!=null&&pin<=100){const py=P0.y+pullPx()*pin/100;g.strokeStyle='#ff4338';g.beginPath();g.moveTo(10,py);g.lineTo(w-10,py);g.stroke();label('Pin',w-12,py-6,'#ff8a80')}
+    g.setLineDash([]);
+  }
+  // Draws a pull (coloured by power) and the forward stroke (white), with a dashed straight-up line to judge accuracy.
+  function stroke(P,pow,done){
+    let lo=0;P.forEach((p,i)=>{if(p.y>=P[lo].y)lo=i});
+    const pull=P.slice(0,lo+1),fl=P.slice(lo),col=powColor(pow);
+    line(pull,col,12);
+    if(fl.length>1){const top=Math.min(...fl.map(q=>q.y));line([P[lo],{x:P[lo].x,y:top}],'rgba(255,255,255,.5)',2,[6,7]);line(fl,'#fff',done?10:12)}
+    g.beginPath();g.arc(P[lo].x,P[lo].y,7,0,7);g.fillStyle=col;g.fill();
+    const e=P[P.length-1];g.beginPath();g.arc(e.x,e.y,done?10:15,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill();
+  }
+  const depthPow=P=>clamp((Math.max(...P.map(q=>q.y))-P[0].y)/pullPx(),0,1);
   function draw(){
     const r=pad.getBoundingClientRect();g.clearRect(0,0,r.width,r.height);g.lineCap=g.lineJoin='round';
-    if(live){line(live,'rgba(255,255,255,.9)',14);const e=live[live.length-1];g.beginPath();g.arc(e.x,e.y,16,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill();return}
-    if(!trace)return;
-    const P=trace.pts;let lo=0;P.forEach((p,i)=>{if(p.y>=P[lo].y)lo=i});
-    const pull=P.slice(0,lo+1),fl=P.slice(lo),col=trace.s?powColor(trace.s.p):'rgba(255,255,255,.45)';
-    line(pull,'rgba(255,255,255,.35)',8);
-    if(trace.s&&fl.length>1)line([fl[0],fl[fl.length-1]],'rgba(255,255,255,.55)',2,[6,7]);
-    line(fl,col,12);
-    const e=P[P.length-1];g.beginPath();g.arc(e.x,e.y,12,0,7);g.fillStyle=col;g.fill();
-    g.beginPath();g.arc(P[lo].x,P[lo].y,6,0,7);g.fillStyle='rgba(255,255,255,.6)';g.fill();
+    const pts=live||(trace&&trace.pts);if(!pts)return;
+    guides(pts[0],live?view.pin:trace.pin,r.width);
+    stroke(pts,live?depthPow(live):(trace.s&&trace.s.p)||0,!live);
   }
   pad.addEventListener('pointerdown',e=>{if(pad.classList.contains('off'))return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
-    live=[{x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp}];trace=null;q('.demo').hidden=true;draw();e.preventDefault()});
-  pad.addEventListener('pointermove',e=>{if(!live)return;const r=pad.getBoundingClientRect();live.push({x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp});draw()});
+    live=[{x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp}];trace=null;q('.demo').hidden=true;q('.hint').textContent='';draw();e.preventDefault()});
+  // While pulling, the power meter fills live.
+  pad.addEventListener('pointermove',e=>{if(!live)return;const r=pad.getBoundingClientRect();live.push({x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp});
+    const pw=Math.round(depthPow(live)*100);q('.pow').style.width=`${pw}%`;q('.dist').hidden=false;
+    const lowest=Math.max(...live.map(p=>p.y)),cur=live[live.length-1].y;
+    q('.feed').textContent=cur<lowest-12?`Power ${pw}% · now flick!`:`Power ${pw}%${pw>=100?' (max)':''}`;draw()});
   pad.addEventListener('pointerup',()=>{if(!live)return;const pts=live;live=null;
-    const s=analyze(pts,+opts.full||2.2);trace={pts,s};draw();
-    if(!s){q('.feed').textContent='Pull down first, then flick up fast.';return}
-    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${curveTxt(s.c)}`;
+    const s=analyze(pts,pullPx());
+    if(s.err){trace=null;draw();q('.pow').style.width='0%';
+      q('.feed').textContent=s.err==='pull'?'Pull down to set power, then flick up.':'Swing cancelled: flick up to hit. Pull again.';
+      q('.hint').textContent='Pull down to set power… then flick up ↑';return}
+    trace={pts,s,pin:view.pin};draw();
+    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${lineTxt(s.a)} · ${curveTxt(s.c)}`;
     q('.pow').style.width=`${Math.round(s.p*100)}%`;
     try{localStorage.setItem('party-swings',(+localStorage.getItem('party-swings')||0)+1)}catch(e){}
     send({input:{id:uid(),kind:'swing',...s}});
@@ -302,11 +331,12 @@ function Controller(root,send,{phone=false}={}){
     const pin=q('.pin');pin.hidden=!(ready&&v.pin!=null);
     if(ready&&v.pin!=null){const at=clamp(v.pin,0,100);pin.style.left=`${at}%`;pin.classList.toggle('r',at>78);pin.classList.toggle('l',at<22);
       pin.querySelector('span').textContent=v.pin>100?'Pin is past 100% ▶':`Pin ${v.pin}%`}
-    if(ready&&!trace)q('.pow').style.width='0%';
+    if(ready&&!trace&&!live)q('.pow').style.width='0%';   // (never reset the meter mid-pull)
     q('.aim').hidden=!ready;
-    pad.hidden=choosing;pad.classList.toggle('off',!ready);
+    // Pad only when you can swing, or to keep showing your last swing.
+    pad.hidden=choosing||(!ready&&!trace);pad.classList.toggle('off',!ready);
     q('.demo').hidden=!(ready&&!trace&&!live&&(+localStorage.getItem('party-swings')||0)<3);
-    q('.hint').textContent=ready?(trace?'':'Pull down slowly… then flick up fast ↑'):trace?'':active?'':'Wait for your turn';
+    q('.hint').textContent=ready?(trace||live?'':'Start near the top. Pull down to set power… then flick up ↑'):trace?'':active?'':'Wait for your turn';
     draw();
   }
   return{update,resetAim:()=>setAim(0),nudge:d=>setAim(aim+d)};
@@ -336,7 +366,7 @@ function phoneRender(){
   if(st&&st!==lastHostSt){lastHostSt=st;lastHostAt=Date.now()}
   if(!st){$('#pstatus').textContent='Finding the game…';const hosts=pe.filter(p=>p.presence&&p.presence.role==='host').map(p=>p.presence.code);
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
-    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pGo').hidden=true;return}
+    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
   if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
   const mine=(st.pl||[]).find(x=>x.id===pid);
   const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
@@ -348,11 +378,23 @@ function phoneRender(){
   const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
+  fillOpts(lead&&st.ph==='lobby'&&st.menu);
   if(!lead&&pmenuOpen)setPMenu(false);
   if(lead&&pmenuOpen)fillPMenu(st.menu);
   try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
 }
 $('#pGo').onclick=e=>sendCmd(e.currentTarget.dataset.c);
+// Pre-match settings on the ★ Host phone, under Start game.
+function fillOpts(m){
+  const box=$('#pOpts'),list=m?(m.t||[]).filter(t=>t.lb&&t.tg):[];box.hidden=!list.length;
+  for(const t of list){
+    let row=box.querySelector(`[data-k="${CSS.escape(t.k)}"]`);
+    if(!row){row=document.createElement('div');row.className='opt';row.dataset.k=t.k;
+      const txt=document.createElement('div'),b=document.createElement('b'),sm=document.createElement('small'),btn=document.createElement('button');
+      b.textContent=t.l;sm.textContent=t.d;txt.append(b,sm);btn.className='alt';btn.onclick=()=>sendCmd('tune',{k:t.k,v:+row.dataset.v?0:1});row.append(txt,btn);box.appendChild(row)}
+    row.dataset.v=t.v;const btn=row.querySelector('button');btn.textContent=t.x;btn.classList.toggle('on',!!t.v);
+  }
+}
 // ★ Host menu on the phone (mirrors the big-screen menu).
 const setPMenu=open=>{pmenuOpen=open;$('#pmenu').classList.toggle('on',open);if(open){$('#ptunes').innerHTML='';fillPMenu(lastHostSt&&lastHostSt.menu)}};
 $('#pMenuBtn').onclick=()=>setPMenu(true);$('#pmClose').onclick=()=>setPMenu(false);

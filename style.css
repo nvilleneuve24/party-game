@@ -119,6 +119,10 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 @keyframes demo{0%{transform:translateY(0);opacity:0}8%{opacity:1}45%{transform:translateY(110px)}58%{transform:translateY(110px)}70%{transform:translateY(-70px);opacity:1}80%,100%{transform:translateY(-70px);opacity:0}}
 .crown{font-size:13px;font-weight:800;color:#111;background:#ffd23f;border-radius:99px;padding:1px 8px}
 #pGo{width:100%}
+/* pre-match settings (lobby): label + description + on/off switch */
+.opt{display:flex;gap:14px;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;text-align:left}
+.opt b{display:block;font-size:16px}.opt small{display:block;color:var(--dim);font-size:13px;font-weight:600;line-height:1.3;margin-top:2px}
+.opt button{flex:none;min-width:74px;min-height:40px}.opt button.on{background:var(--turf);color:#08140a}
 .chip.away{opacity:.45;border-style:dashed}
 .mh{font:800 13px Barlow,sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:16px 0 4px}
 #pmenu .card{max-height:calc(100% - 20px);overflow:auto}

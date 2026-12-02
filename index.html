@@ -45,6 +45,7 @@
     <p class="note" style="margin-top:8px">The first phone to join is the <b>★ Host</b>: it starts the game and runs the menu.</p>
     <p class="note" id="lobbyNet"></p>
     <p class="err" id="lobbyErr"></p>
+    <div class="stack" id="lobbyOpts" style="margin-top:14px"></div>
     <div class="row" style="margin-top:12px"><button class="go" id="bTee" disabled></button><button class="alt" id="bLocal">Add a player on this screen</button></div>
   </div>
 </section>
@@ -74,6 +75,7 @@
   <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><div class="ph-right"><span id="pinfo"></span><button class="alt sm" id="pMenuBtn" hidden aria-label="Host menu">☰ Menu</button></div></div>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
   <button class="go" id="pGo" hidden></button>
+  <div class="stack" id="pOpts" hidden></div>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
   <p class="note" id="pnet" style="text-align:center"></p>
