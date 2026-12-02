@@ -20,6 +20,7 @@ const R={
   cup:t=>{tone(1250,t,.07,'sine',.35);tone(1650,t+.07,.07,'sine',.3);tone(1100,t+.15,.12,'sine',.3,700)},
   jingle:t=>[523,659,784,1047].forEach((f,i)=>tone(f,t+.25+i*.11,.22,'square',.12)),
   aww:t=>tone(330,t+.2,.6,'triangle',.18,180),
+  leaves:t=>{hiss(t,.35,3000,1200,.35,'highpass',.5);hiss(t+.08,.25,2200,900,.2,'bandpass',.8)},
   turn:t=>{tone(660,t,.07,'sine',.15);tone(880,t+.08,.09,'sine',.15)}
 };
 function play(name){if(muted||!ac||!R[name])return;try{R[name](ac.currentTime+.01)}catch(e){}}

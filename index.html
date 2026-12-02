@@ -14,6 +14,7 @@
     <h1>Pocket<span>Tee</span></h1>
     <p class="lede">Arcade golf for the whole room. One screen shows the course; everyone swings by swiping on their phone.</p>
     <div class="stack" id="choose">
+      <button class="go" id="bRejoin" hidden></button>
       <button class="go" id="bHost">Host on the big screen</button>
       <button id="bJoin">Join with my phone</button>
       <p class="note" id="roomNote">Connecting…</p>
@@ -41,6 +42,7 @@
     <p class="lede" style="margin:8px 0 0">On your phone go to <b id="siteUrl"></b>, tap <b>Join with my phone</b>, and enter:</p>
     <div class="big" id="lobbycode">----</div>
     <div id="lobbylist"><span class="note">No players yet.</span></div>
+    <p class="note" style="margin-top:8px">The first phone to join is the <b>★ Host</b>: it starts the game and runs the menu.</p>
     <p class="note" id="lobbyNet"></p>
     <p class="err" id="lobbyErr"></p>
     <div class="row" style="margin-top:12px"><button class="go" id="bTee" disabled></button><button class="alt" id="bLocal">Add a player on this screen</button></div>
@@ -66,18 +68,41 @@
 </aside>
 <div id="banner"><div class="big" id="bnTitle"></div><div class="note" id="bnSub"></div><div class="meter"><i id="bnMeter"></i></div></div>
 <div id="toast"></div>
-<div id="lpad" class="pad"><canvas></canvas><div class="hint">Swipe here<br>← → to aim</div></div>
+<div id="lpad" class="lctl"></div>
 
 <section id="phone">
-  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme"></span></div><div id="pinfo"></div></div>
+  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><div id="pinfo"></div></div>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
+  <div class="row lead" id="plead" hidden><button class="go" id="pGo" hidden></button><button class="alt sm" id="pMenuBtn">Host menu</button></div>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
-  <div class="layout" data-layout="swipe">
-    <div class="aim"><button class="alt" id="aimL" aria-label="Aim left">◀</button><div id="aimLbl">Aim: at the pin</div><button class="alt" id="aimR" aria-label="Aim right">▶</button></div>
-    <div id="ppad" class="pad off"><canvas></canvas><div class="hint" id="phint">Pull down, then flick up to swing.<br>Bend the swipe to curve the ball.</div></div>
-  </div>
-  <p id="pfeed"></p>
+  <div class="layout" data-layout="swipe" id="pctl"></div>
+  <p class="note" id="pnet" style="text-align:center"></p>
 </section>
+
+<section id="pmenu" class="layer" style="z-index:7">
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Host menu</h2><button class="alt sm" id="pmClose" aria-label="Close menu">✕</button></div>
+    <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="pmReset"></button><button class="alt sm" id="pmSkip"></button></div>
+    <div class="row tgl"><span>Big-screen sound</span><button class="alt sm" id="pmSound"></button></div>
+    <h3 class="mh">Tuning</h3>
+    <div id="ptunes"></div>
+  </div>
+</section>
+
+<!-- One controller: club choices, distance meter, aim, swipe pad. Used on phones and for the on-screen player. -->
+<template id="ctlTpl">
+  <div class="ctl">
+    <div class="choices" hidden></div>
+    <div class="sel" hidden><span class="selTxt"></span><button class="alt sm chg">Change club</button></div>
+    <div class="dist" hidden>
+      <div class="bar"><i class="pow"></i><b class="pin"><span>Pin</span></b></div>
+      <div class="ticks"><span>0%</span><span>50%</span><span>100% power</span></div>
+    </div>
+    <div class="aim" hidden><button class="alt aimL" aria-label="Aim left">◀</button><div class="aimLbl">Aim: at the pin</div><button class="alt aimR" aria-label="Aim right">▶</button></div>
+    <div class="pad off"><canvas></canvas><div class="demo" hidden><i></i></div><div class="hint"></div></div>
+    <p class="feed"></p>
+  </div>
+</template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
 <script src="js/net.js"></script>

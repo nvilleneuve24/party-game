@@ -1,16 +1,22 @@
 /* Party shell — everything that isn't one specific game:
-   start screen, rooms and join codes, lobby, players and colours, whose turn it is,
-   HUD / banner / toast / scoreboard on the big screen, and the phone controller.
-   The current game (a module from js/games/) supplies the world, rules and wording.
-   Host is authoritative: it runs the game and publishes state; phones only send gestures. */
+   start screen, rooms and join codes, lobby, players and colours, the ★ Host phone, whose turn it is,
+   away/rejoin handling, HUD / banner / toast / scoreboard on the big screen, and the controller
+   (phone + on-screen player). The current game (a module from js/games/) supplies world, rules, wording.
+   Host screen is authoritative: it runs the game and publishes state; phones only send gestures/commands.
+
+   Player identity: each phone keeps a permanent id (pid) in localStorage, so a phone that sleeps,
+   reloads or reconnects comes back as the same player with the same score. */
 {
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const COLORS=['#ff4338','#ffd23f','#3fa7ff','#c86bff','#ff8c42','#2ee6c9','#ff6fb5','#b6f04a'];
+// A phone checks in every 4 s; silent for 9 s = away. Away on their turn for 8 s more = skipped.
+const QUIET_MS=9000,AWAY_MS=500,SKIP_AWAY_MS=8000,LOBBY_DROP_MS=20000;
 let mode='start',room=null,rr=null,code='';
 // phase: 'lobby' → 'turn' (waiting on the current player) → 'busy' (shot/move playing out) → … → 'done' (scoreboard)
-let phase='lobby',turn=null;
+let phase='lobby',turn=null,joinSeq=0;
 const players=new Map();
 
 // What the game module is allowed to see and call.
@@ -19,7 +25,7 @@ const S={players,toast,nextTurn,push,banner:updateBanner,sfx:n=>{if(mode==='host
   get phase(){return phase},set phase(v){phase=v}};
 const GAME='golf',game=Games[GAME](S);
 const W=game.words;
-$('#bTee').textContent=W.start;$('#mReset').textContent=W.reset;$('#mSkip').textContent=W.newRound;
+$('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textContent=W.reset;$('#mSkip').textContent=$('#pmSkip').textContent=W.newRound;
 
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
@@ -36,38 +42,57 @@ function render(){
 let last=performance.now();
 function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();requestAnimationFrame(loop)}
 
-/* ---------- players and turns ---------- */
-function addPlayer(id,name,inputId){
+/* ---------- players, the ★ Host, turns ---------- */
+function addPlayer(id,name){
   const used=new Set([...players.values()].map(p=>p.color));
   const color=COLORS.find(c=>!used.has(c))||COLORS[players.size%COLORS.length];
-  const p={name:String(name||'Player').slice(0,12),color,aim:0,lastInput:inputId};
+  const p={name:String(name||'Player').slice(0,12),color,aim:0,joined:++joinSeq,away:false,seen:Date.now(),lastInput:null,lastCmd:null};
   game.newPlayer(p);players.set(id,p);
-  chips();lobbyList();push();
+  chips();lobbyList();push();return p;
 }
 function removePlayer(id){players.delete(id);chips();lobbyList();if(turn===id&&phase==='turn')nextTurn();push()}
+// The ★ Host is the earliest-joined phone that's here right now (so it passes on while they're away).
+function leaderId(){let best=null;for(const [id,p] of players){if(id==='local'||p.away)continue;if(best===null||p.joined<players.get(best).joined)best=id}return best}
 function nextTurn(){
   const id=game.pickNext();
   if(id===null){if(players.size){phase='done';turn=null;chips();showScores();push()}else phase='lobby';return}
-  turn=id;phase='turn';updateBanner();chips();push();Sfx.play('turn');
+  const fresh=id!==turn||phase!=='turn';
+  turn=id;phase='turn';if(fresh&&game.onTurn)game.onTurn(id);
+  updateBanner();chips();push();if(fresh)Sfx.play('turn');
 }
+function handleInput(id,m){if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}}
+function teeOff(){if(!$('#lobby').classList.contains('on')||!players.size)return;$('#lobby').classList.remove('on');game.teeOff();nextTurn()}
 function newRound(){
-  game.newRound();const l=players.get('local');if(l)l.aim=0;
+  game.newRound();
   $('#scores').classList.remove('on');chips();nextTurn();
 }
 function resetRound(){
   game.resetRound();
   $('#scores').classList.remove('on');if($('#lobby').classList.contains('on')){chips();push();return}
-  toast(W.resetToast);nextTurn();
+  toast(W.resetToast);turn=null;nextTurn();
+}
+function skipRound(){if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound()}
+// Commands from the ★ Host phone (or the big-screen menu).
+function runCmd(m){
+  if(!m)return;
+  if(m.c==='start')teeOff();
+  else if(m.c==='next'&&phase==='done')newRound();
+  else if(m.c==='reset')resetRound();
+  else if(m.c==='skip')skipRound();
+  else if(m.c==='sound'){Sfx.setMuted(!Sfx.muted);soundLbl();push()}
+  else if(m.c==='tune'){const t=(game.tunables||[]).find(t=>t.key===m.k);if(t)applyTune(t,m.v,true)}
 }
 
 /* ---------- big-screen UI ---------- */
 function chips(){
+  const lead=leaderId();
   $('#chips').innerHTML=[...players.entries()].map(([id,p])=>{const c=game.chip(p);
-    return`<span class="chip${id===turn?' turn':''}${c.done?' done':''}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)} · ${esc(c.text)}</span>`}).join('');
+    return`<span class="chip${id===turn?' turn':''}${c.done?' done':''}${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)} · ${p.away?'away':esc(c.text)}</span>`}).join('');
   $('#holeLbl').textContent=game.hudLabel();
 }
 function lobbyList(){
-  $('#lobbylist').innerHTML=players.size?[...players.values()].map(p=>`<span class="chip"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</span>`).join(''):'<span class="note">No players yet.</span>';
+  const lead=leaderId();
+  $('#lobbylist').innerHTML=players.size?[...players.entries()].map(([id,p])=>`<span class="chip${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)}</span>`).join(''):'<span class="note">No players yet.</span>';
   $('#bTee').disabled=!players.size;
 }
 function updateBanner(){
@@ -86,14 +111,27 @@ function showScores(){
   $('#scores').classList.add('on');$('#banner').classList.remove('on');
 }
 
-/* ---------- host ---------- */
-// Everything phones need, in one message: their status text, whether their controls are on, which layout to show.
+/* ---------- host: publish state ---------- */
+// Lobby and scoreboard wording depends on who the ★ Host is, so the shell adds it here.
+function decorate(v,id,lead){
+  v={...v};const ln=lead?players.get(lead).name:'';
+  if(phase==='lobby'){if(id&&id===lead){v.t='You’re the ★ Host!';v.s='Tap Start when everyone’s in.'}else v.s=ln?`Waiting for ${ln} to start.`:'Waiting for the big screen to start.'}
+  if(phase==='done'&&id!==lead&&ln)v.s=(v.s?v.s+' · ':'')+`${ln} moves on`;
+  return v;
+}
+const tuneVals={};
+// Everything phones need, in one message: their status text and controls, which layout, who the ★ Host is.
 function push(){
-  if(!rr||mode!=='host')return;
-  const pv={};for(const id of players.keys())if(id!=='local')pv[id]=game.phoneView(id);
+  if(mode!=='host')return;
+  const lead=leaderId(),pv={};
+  for(const id of players.keys())if(id!=='local')pv[id]=decorate(game.phoneView(id),id,lead);
+  if(localCtl&&players.has('local'))localCtl.update(game.phoneView('local'),game.layoutOpts());
+  if(!rr)return;
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
+    leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
-    pv,dv:game.phoneView(null)}}).catch(()=>{});
+    pv,dv:decorate(game.phoneView(null),null,lead),
+    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 async function startHost(){
   mode='host';$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();resize();
@@ -101,57 +139,68 @@ async function startHost(){
   $('#lobbycode').textContent=$('#hudCode').textContent=code;
   if(!room){$('#lobbyErr').textContent='Phones can’t connect in this view. You can still play on this screen.';return}
   $('#lobbyNet').textContent='Connecting…';rr=await Net.openRoom(code);watchConn($('#lobbyErr'));
-  const gone=new Map();
-  // Reconcile the player list with who's connected. A phone that vanishes gets 15 s to come back.
-  const sync=()=>{
-    const here=new Set();
-    for(const pr of rr.peers()){
-      const ps=pr.presence||{};if(ps.role!=='player'||ps.code!==code||pr.sameTab)continue;
-      const id=pr.peer,inp=ps.input;here.add(id);
-      if(!players.has(id)){addPlayer(id,ps.name,inp&&inp.id);continue}
-      const p=players.get(id);
-      if(ps.name&&ps.name!==p.name){p.name=String(ps.name).slice(0,12);chips();lobbyList()}
-      if(typeof ps.aim==='number')p.aim=clamp(ps.aim,-45,45);
-      if(inp&&inp.id!==p.lastInput){p.lastInput=inp.id;if(turn===id&&phase==='turn')game.onInput(id,inp)}
-    }
-    const all=rr.peers();$('#lobbyNet').textContent=rr.connected()?`Live · ${all.length} screen${all.length===1?'':'s'} connected`:'Connecting…';
-    const now=Date.now();
-    for(const id of [...players.keys()]){if(id==='local')continue;
-      if(here.has(id))gone.delete(id);else if(!gone.has(id))gone.set(id,now);else if(now-gone.get(id)>15000){gone.delete(id);removePlayer(id)}}
-  };
   rr.onPeers(sync,e=>{$('#lobbyErr').textContent='Connection lost ('+e.code+'). Reload to reconnect.'});
   setInterval(()=>{sync();push()},1000);
   push();
 }
+// Reconcile the player list with who's connected.
+function sync(){
+  if(!rr)return;const now=Date.now(),best=new Map();
+  // A phone that reconnected can briefly appear twice; use its newest connection.
+  for(const pr of rr.peers()){
+    const ps=pr.presence||{};if(ps.role!=='player'||ps.code!==code||pr.sameTab)continue;
+    if(!ps.pid||now-(pr.seen||0)>QUIET_MS)continue;   // need its permanent id, and to have heard from it lately
+    const id=ps.pid,b=best.get(id);if(!b||(ps.since||0)>(b.since||0))best.set(id,ps);
+  }
+  let changed=false;
+  for(const [id,ps] of best){
+    let p=players.get(id);
+    if(!p){if(!ps.name)continue;p=addPlayer(id,ps.name);p.lastInput=ps.input&&ps.input.id;p.lastCmd=ps.cmd&&ps.cmd.id;continue}
+    p.seen=now;if(p.away){p.away=false;changed=true}
+    if(ps.name&&ps.name!==p.name){p.name=String(ps.name).slice(0,12);changed=true}
+    if(typeof ps.aim==='number')p.aim=clamp(ps.aim,-45,45);
+    const inp=ps.input;if(inp&&inp.id!==p.lastInput){p.lastInput=inp.id;handleInput(id,inp)}
+    const cmd=ps.cmd;if(cmd&&cmd.id!==p.lastCmd){p.lastCmd=cmd.id;if(id===leaderId())runCmd(cmd)}
+  }
+  for(const [id,p] of [...players]){if(id==='local'||best.has(id))continue;
+    if(!p.away&&now-p.seen>AWAY_MS){p.away=true;changed=true}
+    if(phase==='lobby'&&now-p.seen>LOBBY_DROP_MS){removePlayer(id);changed=true}}
+  // Don't stall the game on someone who's away if another player can go.
+  const cur=players.get(turn);
+  if(phase==='turn'&&cur&&cur.away&&now-cur.seen>SKIP_AWAY_MS&&game.pickNext()!==turn)nextTurn();
+  if(changed){chips();lobbyList();push()}
+  const all=rr.peers();$('#lobbyNet').textContent=rr.connected()?`Live · ${all.length} screen${all.length===1?'':'s'} connected`:'Connecting…';
+}
 $('#bHost').onclick=()=>{Sfx.unlock();startHost()};
-$('#bTee').onclick=()=>{$('#lobby').classList.remove('on');game.teeOff();nextTurn()};
-$('#bNext').onclick=newRound;
-$('#bLocal').onclick=$('#mLocal').onclick=()=>{if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=$('#mLocal').disabled=true};
+$('#bTee').onclick=teeOff;
+$('#bNext').onclick=()=>runCmd({c:'next'});
+$('#bLocal').onclick=$('#mLocal').onclick=()=>{
+  if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=$('#mLocal').disabled=true;push()};
+addEventListener('keydown',e=>{
+  if(mode!=='host')return;if(e.key==='Escape')setMenu(false);
+  if(localCtl&&turn==='local'&&phase==='turn'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){localCtl.nudge(e.key==='ArrowLeft'?-3:3);e.preventDefault()}
+  if(phase==='done'&&(e.key===' '||e.key==='Enter')){e.preventDefault();newRound()}
+});
 
-/* ---------- host menu: test buttons, sound, tuning sliders ---------- */
+/* ---------- big-screen host menu: test buttons, sound, tuning sliders ---------- */
 const menu=$('#menu');
 const setMenu=open=>{menu.hidden=!open;$('#bMenu').setAttribute('aria-expanded',open)};
 $('#bMenu').onclick=()=>setMenu(menu.hidden);$('#mClose').onclick=()=>setMenu(false);
-$('#mReset').onclick=()=>{resetRound();setMenu(false)};
-$('#mSkip').onclick=()=>{if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound();setMenu(false)};
+$('#mReset').onclick=()=>{runCmd({c:'reset'});setMenu(false)};
+$('#mSkip').onclick=()=>{runCmd({c:'skip'});setMenu(false)};
 const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
-$('#mSound').onclick=()=>{Sfx.setMuted(!Sfx.muted);soundLbl();Sfx.play('turn')};
+$('#mSound').onclick=()=>{runCmd({c:'sound'});Sfx.play('turn')};
 // Tuning: sliders come from the game; values are saved on this computer.
 const TKEY='party-tune-'+GAME;let saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
 $('#tunes').innerHTML=(game.tunables||[]).map(t=>`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
 function applyTune(t,v,save){
-  v=clamp(+v,t.min,t.max);game.setTune(t.key,v);$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v;
+  v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v;
   if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
 }
 for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);$('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
 $('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
-addEventListener('keydown',e=>{
-  if(mode!=='host')return;if(e.key==='Escape')setMenu(false);const p=players.get('local');
-  if(p&&turn==='local'&&phase==='turn'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){p.aim=clamp(p.aim+(e.key==='ArrowLeft'?-3:3),-45,45);e.preventDefault()}
-  if(phase==='done'&&(e.key===' '||e.key==='Enter')){e.preventDefault();newRound()}
-});
 
-/* ---------- control layout: swipe pad (phone + local player) ---------- */
+/* ---------- control layout: swipe pad ---------- */
 // Pull down then flick up. Returns p = power 0–1, a = sideways angle, c = curve −1…1 (or null if not a swing).
 // full = flick speed (px per ms) that counts as 100% power; the game can tune it.
 function analyze(P,full=2.2){
@@ -164,67 +213,160 @@ function analyze(P,full=2.2){
   let c=clamp(-cm/len*3,-1,1);if(Math.abs(c)<.12)c=0;
   return{p:+clamp((v-.2)/(full-.2),.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
 }
-function swipePad(el,onSwing){
-  const c=el.querySelector('canvas'),g=c.getContext('2d');let P=null,fadeT=0;
-  const sz=()=>{const r=el.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);c.width=r.width*d;c.height=r.height*d;g.setTransform(d,0,0,d,0,0)};
-  new ResizeObserver(sz).observe(el);
-  const draw=(pts,alpha)=>{const r=el.getBoundingClientRect();g.clearRect(0,0,r.width,r.height);if(!pts||pts.length<2)return;
-    g.lineCap=g.lineJoin='round';g.strokeStyle=`rgba(255,255,255,${alpha})`;g.lineWidth=14;g.beginPath();
-    pts.forEach((q,i)=>i?g.lineTo(q.x-r.left,q.y-r.top):g.moveTo(q.x-r.left,q.y-r.top));g.stroke();
-    const e=pts[pts.length-1];g.beginPath();g.arc(e.x-r.left,e.y-r.top,16,0,7);g.fillStyle=`rgba(255,255,255,${alpha})`;g.fill()};
-  el.addEventListener('pointerdown',e=>{if(el.classList.contains('off'))return;el.setPointerCapture(e.pointerId);P=[{x:e.clientX,y:e.clientY,t:e.timeStamp}];cancelAnimationFrame(fadeT);draw(P,.9);e.preventDefault()});
-  el.addEventListener('pointermove',e=>{if(!P)return;P.push({x:e.clientX,y:e.clientY,t:e.timeStamp});draw(P,.9)});
-  el.addEventListener('pointerup',()=>{if(!P)return;const pts=P;P=null;onSwing(pts);let a=.9;const f=()=>{a-=.04;draw(pts,Math.max(0,a));if(a>0)fadeT=requestAnimationFrame(f)};f()});
-  el.addEventListener('pointercancel',()=>{P=null;draw(null)});
+const curveTxt=c=>c>.6?'slices right':c>.15?'fades right':c<-.6?'hooks left':c<-.15?'draws left':'straight';
+const powColor=p=>p<.5?'#8fe36b':p<.85?'#ffd23f':'#ff4338';
+/* Controller: club choices → distance meter + aim + swipe pad. Your swipe stays drawn until your next turn,
+   showing the pull-down (dim), the flick (coloured by power) and a dashed straight line to compare the bend. */
+function Controller(root,send,{phone=false}={}){
+  root.appendChild($('#ctlTpl').content.cloneNode(true));
+  const q=s=>root.querySelector(s),pad=q('.pad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
+  let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',holdT=null;
+  const setAim=v=>{aim=clamp(v,-45,45);q('.aimLbl').textContent=aim===0?'Aim: at the pin':`Aim: ${Math.abs(aim)}° ${aim<0?'left':'right'}`;send({aim})};
+  // Hold ◀ ▶ to keep turning.
+  const hold=(btn,d)=>{const stop=()=>{clearTimeout(holdT);holdT=null};
+    btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();setAim(aim+d);const rep=()=>{setAim(aim+d);holdT=setTimeout(rep,70)};holdT=setTimeout(rep,350)});
+    ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop))};
+  hold(q('.aimL'),-3);hold(q('.aimR'),3);
+  q('.chg').onclick=()=>send({input:{id:uid(),kind:'choose',v:null}});
+  const size=()=>{const r=pad.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);cvs.width=r.width*d;cvs.height=r.height*d;g.setTransform(d,0,0,d,0,0);draw()};
+  new ResizeObserver(size).observe(pad);
+  const line=(pts,col,w,dash)=>{if(pts.length<2)return;g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=w;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));g.stroke();g.setLineDash([])};
+  function draw(){
+    const r=pad.getBoundingClientRect();g.clearRect(0,0,r.width,r.height);g.lineCap=g.lineJoin='round';
+    if(live){line(live,'rgba(255,255,255,.9)',14);const e=live[live.length-1];g.beginPath();g.arc(e.x,e.y,16,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill();return}
+    if(!trace)return;
+    const P=trace.pts;let lo=0;P.forEach((p,i)=>{if(p.y>=P[lo].y)lo=i});
+    const pull=P.slice(0,lo+1),fl=P.slice(lo),col=trace.s?powColor(trace.s.p):'rgba(255,255,255,.45)';
+    line(pull,'rgba(255,255,255,.35)',8);
+    if(trace.s&&fl.length>1)line([fl[0],fl[fl.length-1]],'rgba(255,255,255,.55)',2,[6,7]);
+    line(fl,col,12);
+    const e=P[P.length-1];g.beginPath();g.arc(e.x,e.y,12,0,7);g.fillStyle=col;g.fill();
+    g.beginPath();g.arc(P[lo].x,P[lo].y,6,0,7);g.fillStyle='rgba(255,255,255,.6)';g.fill();
+  }
+  pad.addEventListener('pointerdown',e=>{if(pad.classList.contains('off'))return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
+    live=[{x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp}];trace=null;q('.demo').hidden=true;draw();e.preventDefault()});
+  pad.addEventListener('pointermove',e=>{if(!live)return;const r=pad.getBoundingClientRect();live.push({x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp});draw()});
+  pad.addEventListener('pointerup',()=>{if(!live)return;const pts=live;live=null;
+    const s=analyze(pts,+opts.full||2.2);trace={pts,s};draw();
+    if(!s){q('.feed').textContent='Pull down first, then flick up fast.';return}
+    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${curveTxt(s.c)}`;
+    q('.pow').style.width=`${Math.round(s.p*100)}%`;
+    try{localStorage.setItem('party-swings',(+localStorage.getItem('party-swings')||0)+1)}catch(e){}
+    send({input:{id:uid(),kind:'swing',...s}});
+  });
+  pad.addEventListener('pointercancel',()=>{live=null;draw()});
+  function update(v,o){
+    v=v||{};const was=active;active=!!v.a;view=v;opts=o||{};
+    if(active&&!was){trace=null;live=null;q('.feed').textContent='';q('.pow').style.width='0%';setAim(0);
+      if(phone){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}}
+    const choosing=active&&v.ch&&!v.sel,ready=active&&!!v.sel;
+    const ch=q('.choices');ch.hidden=!choosing;
+    if(choosing){const key=JSON.stringify(v.ch);if(key!==chKey){chKey=key;ch.innerHTML='';
+      for(const c of v.ch){const b=document.createElement('button');b.className=c.hi?'hi':'';const t=document.createElement('span');t.textContent=c.t;const sm=document.createElement('small');sm.textContent=c.s;b.append(t,sm);
+        b.onclick=()=>send({input:{id:uid(),kind:'choose',v:c.v}});ch.appendChild(b)}}}else chKey='';
+    q('.sel').hidden=!ready;if(ready)q('.selTxt').textContent=v.selTxt||'';
+    const showDist=(ready&&v.pin!=null)||(!!trace&&!!trace.s);q('.dist').hidden=!showDist;
+    const pin=q('.pin');pin.hidden=!(ready&&v.pin!=null);
+    if(ready&&v.pin!=null){pin.style.left=`${clamp(v.pin,0,100)}%`;pin.querySelector('span').textContent=v.pin>100?'Pin ▶ (past full power)':`Pin ${v.pin}%`}
+    if(ready&&!trace)q('.pow').style.width='0%';
+    q('.aim').hidden=!ready;
+    pad.hidden=choosing;pad.classList.toggle('off',!ready);
+    q('.demo').hidden=!(ready&&!trace&&!live&&(+localStorage.getItem('party-swings')||0)<3);
+    q('.hint').textContent=ready?(trace?'':'Pull down slowly… then flick up fast ↑'):trace?'':active?'':'Wait for your turn';
+    draw();
+  }
+  return{update,resetAim:()=>setAim(0),nudge:d=>setAim(aim+d)};
 }
-const describe=s=>`Power ${Math.round(s.p*100)}%${s.c>.15?' · fade right':s.c<-.15?' · draw left':''}`;
-swipePad($('#lpad'),pts=>{const s=analyze(pts,game.layoutOpts().full);if(!s){toast('Pull down, flick up');return}if(turn==='local'&&phase==='turn')game.onInput('local',s)});
+// The on-screen player ("Couch") uses the same controller, wired straight into the game.
+const localCtl=Controller($('#lpad'),m=>{const p=players.get('local');if(!p)return;
+  if(typeof m.aim==='number')p.aim=m.aim;if(m.input)handleInput('local',m.input);push()});
 
 function watchConn(el){
-  let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
+  let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected|Reconnecting/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
   rr.onConnection(show,e=>{el.textContent='Live play unavailable here ('+e.code+').'});
 }
 
 /* ---------- phone ---------- */
-// The phone knows no game rules: it shows the text and layout the host sends, and sends gestures back.
-let myPeer=null,pAim=0,lastRound=0,pName='',pOpts={},wasActive=false;
+// The phone knows no game rules: it shows what the host sends and sends gestures/commands back.
+let pid=localStorage.getItem('party-pid');if(!pid){pid=uid()+uid();localStorage.setItem('party-pid',pid)}
+let pAim=0,lastRound='',pName='',lastHostSt=null,lastHostAt=0,connecting=false,lastConnect=0,pmenuOpen=false;
+const pctl=Controller($('#pctl'),m=>{if(!rr)return;
+  if(typeof m.aim==='number'){pAim=m.aim;rr.presence({aim:pAim}).catch(()=>{})}
+  if(m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='Swing didn’t send. Try again.'});
+},{phone:true});
+const sendCmd=(c,extra)=>rr&&rr.presence({cmd:{id:uid(),c,...extra}}).catch(()=>{});
 function phoneRender(){
-  if(!rr)return;const pe=rr.peers();const me=pe.find(p=>p.isMe&&p.sameTab);if(me)myPeer=me.peer;
+  if(!rr)return;const pe=rr.peers();
   const host=pe.find(p=>p.presence&&p.presence.role==='host'&&p.presence.code===code);
-  const st=host&&host.presence.st;const pad=$('#ppad');
+  const st=host&&host.presence.st;
+  if(st&&st!==lastHostSt){lastHostSt=st;lastHostAt=Date.now()}
   if(!st){$('#pstatus').textContent='Finding the game…';const hosts=pe.filter(p=>p.presence&&p.presence.role==='host').map(p=>p.presence.code);
-    $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the host page open.`;pad.classList.add('off');return}
-  if(st.round!==lastRound){lastRound=st.round;pAim=0;sendAim()}
-  const mine=(st.pl||[]).find(x=>x.id===myPeer);
-  const v=(st.pv&&st.pv[myPeer])||st.dv||{t:'Hang tight',s:''};pOpts=st.lo||{};
+    $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
+    pctl.update({},{});$('#plead').hidden=true;$('#pcrown').hidden=true;return}
+  if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
+  const mine=(st.pl||[]).find(x=>x.id===pid);
+  const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · ${code}`;
-  const active=!!v.a;
-  pad.classList.toggle('off',!active);$('#aimL').disabled=$('#aimR').disabled=!active;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  if(active&&!wasActive){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}wasActive=active;
+  pctl.update(v,st.lo);
+  // ★ Host controls
+  const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#plead').hidden=!lead;
+  const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
+  go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
+  if(!lead&&pmenuOpen)setPMenu(false);
+  if(lead&&pmenuOpen)fillPMenu(st.menu);
+  try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
 }
-function sendAim(){$('#aimLbl').textContent=pAim===0?'Aim: at the pin':`Aim: ${Math.abs(pAim)}° ${pAim<0?'left':'right'}`;if(rr)rr.presence({aim:pAim}).catch(()=>{})}
-$('#aimL').onclick=()=>{pAim=clamp(pAim-3,-45,45);sendAim()};
-$('#aimR').onclick=()=>{pAim=clamp(pAim+3,-45,45);sendAim()};
-swipePad($('#ppad'),pts=>{const s=analyze(pts,+pOpts.full||2.2);
-  if(!s){$('#pfeed').textContent='Pull down first, then flick up fast.';return}
-  $('#pfeed').textContent=describe(s);
-  rr&&rr.presence({input:{id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),...s}}).catch(()=>{$('#pfeed').textContent='Swing didn’t send. Try again.'});
-});
+$('#pGo').onclick=e=>sendCmd(e.currentTarget.dataset.c);
+// ★ Host menu on the phone (mirrors the big-screen menu).
+const setPMenu=open=>{pmenuOpen=open;$('#pmenu').classList.toggle('on',open);if(open){$('#ptunes').innerHTML='';fillPMenu(lastHostSt&&lastHostSt.menu)}};
+$('#pMenuBtn').onclick=()=>setPMenu(true);$('#pmClose').onclick=()=>setPMenu(false);
+$('#pmReset').onclick=()=>{sendCmd('reset');setPMenu(false)};
+$('#pmSkip').onclick=()=>{sendCmd('skip');setPMenu(false)};
+$('#pmSound').onclick=()=>sendCmd('sound');
+function fillPMenu(m){
+  if(!m)return;$('#pmSound').textContent=m.snd?'On':'Off';
+  const box=$('#ptunes');
+  for(const t of m.t||[]){
+    let row=box.querySelector(`[data-k="${CSS.escape(t.k)}"]`);
+    if(!row){row=document.createElement('label');row.className='tune';row.dataset.k=t.k;
+      const l=document.createElement('span'),b=document.createElement('b'),r=document.createElement('input');
+      l.textContent=t.l;r.type='range';r.min=t.min;r.max=t.max;r.step=t.step;r.value=t.v;
+      r.addEventListener('input',()=>{row.dataset.drag='1';b.textContent=r.value});
+      r.addEventListener('change',()=>{row.dataset.drag='';sendCmd('tune',{k:t.k,v:+r.value})});
+      row.append(l,b,r);box.appendChild(row)}
+    if(!row.dataset.drag){row.querySelector('b').textContent=t.x;row.querySelector('input').value=t.v}
+  }
+}
+// Join (or rejoin) a room. Safe to call again: it drops the old connection and opens a fresh one.
+async function connect(){
+  if(connecting)return;connecting=true;lastConnect=Date.now();$('#pnet').textContent=rr?'Reconnecting…':'';
+  try{if(rr)rr.close();rr=await Net.openRoom(code);
+    rr.presence({role:'player',code,name:pName,pid,since:Date.now(),aim:pAim}).catch(e=>{$('#pnet').textContent='Can’t reach the game ('+(e&&e.code||'error')+').'});
+    rr.onConnection(ok=>{$('#pnet').textContent=ok?'':'Reconnecting…'});
+    rr.onPeers(phoneRender,()=>{$('#pnet').textContent='Reconnecting…'});
+    lastHostAt=Date.now();
+  }finally{connecting=false}
+}
+// Watchdog: if the big screen goes quiet (phone slept, connection died), reconnect by itself.
+setInterval(()=>{if(mode!=='phone')return;phoneRender();
+  if(!connecting&&Date.now()-lastHostAt>7000&&Date.now()-lastConnect>8000)connect()},1500);
+document.addEventListener('visibilitychange',()=>{if(mode==='phone'&&!document.hidden)setTimeout(()=>{if(Date.now()-lastHostAt>2500)connect()},1500)});
+async function join(c,n){
+  code=c;pName=n.slice(0,12);mode='phone';$('#pme').textContent=pName;
+  $('#start').classList.remove('on');$('#phone').classList.add('on');
+  try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
+  await connect();
+}
 $('#bJoin').onclick=()=>{$('#choose').hidden=true;$('#joinForm').hidden=false;$('#code').focus()};
 $('#bBack').onclick=()=>{$('#choose').hidden=false;$('#joinForm').hidden=true};
-$('#joinForm').addEventListener('submit',async e=>{
+$('#joinForm').addEventListener('submit',e=>{
   e.preventDefault();const c=$('#code').value.trim().toUpperCase(),n=$('#pname').value.trim();
   if(!/^[A-Z]{4}$/.test(c)){$('#jerr').textContent='The code is 4 letters.';return}
   if(!n){$('#jerr').textContent='Add your name.';return}
   if(!room){$('#jerr').textContent='Phones can’t connect in this view.';return}
-  $('#jerr').textContent='Joining…';
-  rr=await Net.openRoom(c);code=c;pName=n.slice(0,12);mode='phone';$('#pme').textContent=pName;
-  $('#start').classList.remove('on');$('#phone').classList.add('on');
-  const hello=()=>rr.presence({role:'player',code,name:pName,aim:pAim}).catch(e=>{$('#pfeed').textContent='Can’t reach the game ('+(e&&e.code||'error')+').'});
-  hello();watchConn($('#pfeed'));
-  rr.onPeers(phoneRender,e=>{$('#pfeed').textContent='Connection lost ('+e.code+'). Reload to rejoin.'});setInterval(phoneRender,1500);
+  $('#jerr').textContent='Joining…';join(c,n);
 });
 
 /* ---------- boot ---------- */
@@ -233,4 +375,9 @@ room=Net.init()||null;
 $('#siteUrl').textContent=location.host+location.pathname.replace(/index\.html$/,'');
 $('#roomNote').textContent=room?'Host on a TV or laptop, then join from each phone.':'Couldn’t load the connection library. Check your internet and reload.';
 if(!room)$('#bJoin').disabled=true;
+// Offer a one-tap rejoin for a game this phone was in during the last 4 hours.
+try{const lastGame=JSON.parse(localStorage.getItem('party-last')||'null');
+  if(lastGame&&room&&Date.now()-lastGame.t<4*3600e3&&/^[A-Z]{4}$/.test(lastGame.code)){
+    const b=$('#bRejoin');b.hidden=false;b.textContent=`Rejoin ${lastGame.code} as ${lastGame.name}`;b.onclick=()=>join(lastGame.code,String(lastGame.name||'Player'));
+    $('#code').value=lastGame.code;$('#pname').value=lastGame.name||''}}catch(e){}
 }

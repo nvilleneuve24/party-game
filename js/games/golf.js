@@ -1,11 +1,11 @@
 /* Golf — game 1.
-   Everything golf-specific lives here: the course, drawing it, ball physics, wind, 9-hole rounds,
-   replays, who plays next, and the words shown on the big screen and on phones.
-   The party shell (js/party.js) runs it.
+   Everything golf-specific lives here: the course (fairway, rough, sand, water, out-of-bounds, trees),
+   drawing it, ball physics, wind, clubs, 9-hole rounds, replays, who plays next, and the words
+   shown on the big screen and on phones. The party shell (js/party.js) runs it.
 
    A game module is a function that receives the shell (S) and returns:
      words         labels for the shell's buttons/messages
-     layout        which phone controls to show ('swipe' = aim buttons + swipe pad)
+     layout        which phone controls to show ('swipe' = choices + aim buttons + swipe pad)
      layoutOpts()  settings for that control (swipe: flick speed for full power)
      tunables      sliders for the host menu: [{key,label,min,max,step,def,fmt}]; setTune(key,v)
      W, H          size of the game world in canvas units
@@ -13,20 +13,33 @@
      update(dt)    advance the simulation
      newPlayer(p)  set up game fields on a newly joined player
      teeOff / newRound / resetRound / regenerate   round control
-     pickNext()    id of who plays next, or null when the hole/round is over
-     onInput(id,s) a player's gesture (only called when it's their turn)
+     pickNext()    id of who plays next, or null when the hole/round is over (skips p.away if it can)
+     onTurn(id)    a new turn starts for this player
+     onInput(id,m) a player's message (only called on their turn): {kind:'choose',v} or {kind:'swing',p,a,c}
      round(), info(), hudLabel(), chip(p), banner(p), scores(), phoneView(id)
+   phoneView returns {t,s} status text plus, on your turn: a (controls on), ch (choices),
+   sel (chosen), selTxt, pin (target as % of full power), pinTxt.
    The shell gives: S.players, S.mode, S.phase ('lobby'|'turn'|'busy'|'done'), S.turn,
    S.toast(msg), S.nextTurn(), S.push(), S.banner(), S.sfx(name). */
 window.Games=window.Games||{};
 Games.golf=function(S){
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const rnd=(a,b)=>a+Math.random()*(b-a);
-// World size, gravity, holes per round, stroke limit before a player picks up.
+// World size, gravity, holes per round, stroke limit before a player picks up. 2 world units = 1 yard.
 const W=1000,H=560,G=600,HOLES=9,PICKUP=10;
 // How each surface treats the ball: land = speed kept on landing, dec = rolling slowdown per second.
 const SURF={fairway:{land:.45,dec:170},rough:{land:.25,dec:330},sand:{land:.05,dec:700},green:{land:.35,dec:95}};
-// Host-menu sliders. Defaults reproduce the original feel.
+// Clubs. hv = ball speed at 100%, vz = launch height speed. Full-power carry: Driver 220 yds, Wedge 120 yds.
+// Putter rolls 60 yds at 100% on the green (less on slower grass).
+const CLUBS=[
+  {id:'driver',n:'Driver',hv:455,vz:290},
+  {id:'wedge',n:'Wedge',hv:200,vz:360},
+  {id:'putter',n:'Putter',hv:151,vz:0}
+];
+const CLUB=Object.fromEntries(CLUBS.map(c=>[c.id,c]));
+// Distance kept when hitting from a bad lie (rough/sand), per club.
+const LIE={rough:{driver:.6,wedge:.8,putter:1},sand:{driver:.35,wedge:.8,putter:.4}};
+// Host-menu sliders.
 const tunables=[
   {key:'full',label:'Swipe speed for full power',min:1,max:3.5,step:.1,def:2.2,fmt:v=>v<1.8?`${v.toFixed(1)} (easy)`:v>2.6?`${v.toFixed(1)} (hard)`:v.toFixed(1)},
   {key:'dist',label:'Shot distance',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
@@ -36,30 +49,67 @@ const tunables=[
 ];
 const T={};for(const t of tunables)T[t.key]=t.def;
 const players=S.players;
-let card=makeCard(),holeNo=1,hole=makeHole(card[0]),fly=null,lastShot=null,replay=null,pend=null,ctx=null;
+let card=makeCard(),holeNo=1,hole=null,fly=null,lastShot=null,replay=null,pend=null,ctx=null;
 
 /* ---------- course ---------- */
 // A 9-hole card: two par 3s, five par 4s, two par 5s, shuffled (par 36).
 function makeCard(){const c=[3,3,4,4,4,4,4,5,5];for(let i=c.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[c[i],c[j]]=[c[j],c[i]]}return c}
-// Par 3: tee moved up the map. Par 5: same map, but every shot carries shorter (k), so it plays longer.
+const norm=(x,y)=>{const l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}};
+// Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer.
 function makeHole(par){
   const cup={x:rnd(850,915),y:rnd(110,450)};
   let tee,pts,water,k=1;
   const bunker=(x,y)=>{const r=rnd(22,30);return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
   if(par===3){
-    tee={x:rnd(380,470),y:rnd(150,410)};pts=[tee,{x:(tee.x+cup.x)/2,y:clamp((tee.y+cup.y)/2+rnd(-50,50),130,430)},cup];
-    water=blob(rnd(tee.x+130,cup.x-170),clamp((tee.y+cup.y)/2+rnd(-70,70),120,440),rnd(50,72),rnd(36,52),[.14,.12,.05]);
+    tee={x:rnd(430,520),y:rnd(150,410)};pts=[tee,{x:(tee.x+cup.x)/2,y:clamp((tee.y+cup.y)/2+rnd(-50,50),130,430)},cup];
+    water=blob(rnd(tee.x+110,Math.max(tee.x+111,cup.x-150)),clamp((tee.y+cup.y)/2+rnd(-70,70),120,440),rnd(50,72),rnd(36,52),[.14,.12,.05]);
   }else{
     tee={x:70,y:rnd(130,430)};pts=[tee,{x:340,y:rnd(130,430)},{x:620,y:rnd(130,430)},cup];
     water=blob(rnd(420,560),rnd(130,430),rnd(62,88),rnd(42,60),[.14,.12,.05]);
-    if(par===5)k=.72;
+    if(par===5)k=.66;
   }
   const a0=rnd(0,6.28),sand=[0,1].map(i=>{const a=a0+i*rnd(1.6,2.6);return bunker(cup.x+Math.cos(a)*96,clamp(cup.y+Math.sin(a)*96,30,530))});
   const mid=pts[pts.length-2];if(par!==3)sand.push(bunker(mid.x+rnd(-30,30),mid.y+(Math.random()<.5?-62:62)));
   if(par===5)sand.push(bunker(pts[1].x+rnd(-30,30),pts[1].y+(Math.random()<.5?-62:62)));
   // Wind: 0–15 mph, any direction; calm-ish more often than not.
   const mph=Math.round(Math.pow(Math.random(),1.4)*15),wa=rnd(0,Math.PI*2);
-  return{par,k,tee,cup,pts,water,sand,fw:110,gr:72,wind:{mph,a:wa}};
+  // Par 5 is drawn "zoomed out" (k<1): fairway and green shrink so a yard means the same on every hole.
+  const h={par,k,tee,cup,pts,water,sand,oob:[],trees:[],fw:110*k,gr:72*k,wind:{mph,a:wa}};
+  placeOob(h);placeTrees(h);
+  return h;
+}
+// Out of bounds inside each dogleg corner, so cutting the corner costs a stroke.
+function placeOob(h){
+  const P=h.pts;
+  for(let i=1;i<P.length-1;i++){
+    const a=norm(P[i].x-P[i-1].x,P[i].y-P[i-1].y),b=norm(P[i+1].x-P[i].x,P[i+1].y-P[i].y);
+    const turn=Math.acos(clamp(a.x*b.x+a.y*b.y,-1,1));if(turn<.32)continue;   // under ~18°: not a dogleg
+    const ins=norm(b.x-a.x,b.y-a.y);
+    for(let d=h.fw/2+70,tries=0;tries<8;tries++,d+=16){
+      const cx=P[i].x+ins.x*d,cy=P[i].y+ins.y*d,o=blob(cx,cy,rnd(80,100),rnd(50,62),[.12,.08,.04]);
+      const clearFw=o.pts.every(q=>{for(let j=0;j<P.length-1;j++)if(segDist(q,P[j],P[j+1])<h.fw/2+12)return false;return true});
+      const clearOther=Math.hypot(cx-h.cup.x,cy-h.cup.y)>h.gr+110&&Math.hypot(cx-h.tee.x,cy-h.tee.y)>130&&Math.hypot(cx-h.water.x,cy-h.water.y)>140;
+      if(clearFw&&clearOther&&cx>40&&cx<W-40&&cy>30&&cy<H-30){h.oob.push(o);break}
+    }
+  }
+}
+// Trees in the rough along the fairway edges, plus near each dogleg corner.
+function placeTrees(h){
+  const P=h.pts,want=h.par===3?rnd(3,5)|0:rnd(5,8)|0,out=h.trees;
+  const fits=(x,y,r)=>{
+    if(x<r+10||y<r+10||x>W-r-10||y>H-r-10)return false;
+    for(let j=0;j<P.length-1;j++)if(segDist({x,y},P[j],P[j+1])<h.fw/2+4)return false;
+    if(Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+40||Math.hypot(x-h.tee.x,y-h.tee.y)<110)return false;
+    for(const b of [h.water,...h.sand,...h.oob])if(Math.hypot(x-b.x,y-b.y)<r+70&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
+    return out.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+26);
+  };
+  const add=(x,y)=>{const r=rnd(20,28);if(fits(x,y,r)){out.push({x,y,r,h:55,s:rnd(0,6.28)});return true}return false};
+  for(let i=1;i<P.length-1;i++){const a=norm(P[i].x-P[i-1].x,P[i].y-P[i-1].y),b=norm(P[i+1].x-P[i].x,P[i+1].y-P[i].y),ins=norm(b.x-a.x,b.y-a.y);
+    add(P[i].x+ins.x*(h.fw/2+rnd(26,46))+rnd(-25,25),P[i].y+ins.y*(h.fw/2+rnd(26,46))+rnd(-25,25))}
+  for(let n=0;n<200&&out.length<want;n++){
+    const j=Math.floor(rnd(0,P.length-1)),t=rnd(.15,.85),A=P[j],B=P[j+1],nv=norm(-(B.y-A.y),B.x-A.x),side=Math.random()<.5?-1:1,off=h.fw/2+rnd(18,85);
+    add(A.x+(B.x-A.x)*t+nv.x*off*side,A.y+(B.y-A.y)*t+nv.y*off*side);
+  }
 }
 function blob(cx,cy,rx,ry,amp){
   const rot=rnd(0,6.28),ph=[rnd(0,6.28),rnd(0,6.28),rnd(0,6.28)],n=40,pts=[];
@@ -71,6 +121,7 @@ function inBlob(b,x,y){let ins=false;const P=b.pts;for(let i=0,j=P.length-1;i<P.
 function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
 function surf(x,y){
   if(x<0||y<0||x>W||y>H)return'oob';
+  for(const o of hole.oob)if(inBlob(o,x,y))return'oob';
   if(inBlob(hole.water,x,y))return'water';
   for(const s of hole.sand)if(inBlob(s,x,y))return'sand';
   if(Math.hypot(x-hole.cup.x,y-hole.cup.y)<hole.gr)return'green';
@@ -79,15 +130,21 @@ function surf(x,y){
 }
 const distTo=b=>Math.hypot(hole.cup.x-b.x,hole.cup.y-b.y);
 const yds=b=>Math.round(distTo(b)/2/hole.k);
-function clubFor(b){
-  const d=distTo(b)/hole.k,m=hole.k*T.dist;
-  if(surf(b.x,b.y)==='green')return{n:'Putter',hv:230*T.putt,vz:0};
-  if(d<230)return{n:'Wedge',hv:250*m,vz:360};
-  if(d<420)return{n:'Iron',hv:330*m,vz:300};
-  return{n:'Driver',hv:400*m,vz:290};
+// Club as hit from this ball's lie: speed includes hole scale, tuning and lie penalty.
+function clubAt(id,b){
+  const c=CLUB[id],lie=surf(b.x,b.y),pen=(LIE[lie]||{})[id]??1;
+  if(!c.vz)return{...c,lie,pen,hv:c.hv*Math.sqrt(hole.k)*T.putt*pen};
+  return{...c,lie,pen,hv:c.hv*hole.k*T.dist*pen};
 }
+// Full-power distance in yards: carry in the air for driver/wedge (no wind, no roll); roll for the putter.
+function maxYds(id,b){
+  const c=clubAt(id,b);
+  const units=c.vz?c.hv*2*c.vz/G:c.hv*c.hv/(2*SURF[c.lie==='sand'?'sand':c.lie==='rough'?'rough':c.lie==='fairway'?'fairway':'green'].dec);
+  return Math.max(1,Math.round(units/2/hole.k));
+}
+const LIENAME={rough:'from the rough',sand:'from the sand'};
 // Wind as an acceleration on the ball while it's in the air (≈7 units/s² per mph).
-const windVec=()=>{const w=hole.wind,s=w.mph*7*T.wind;return{x:Math.cos(w.a)*s,y:Math.sin(w.a)*s}};
+const windVec=()=>{const w=hole.wind,s=w.mph*7*T.wind*hole.k;return{x:Math.cos(w.a)*s,y:Math.sin(w.a)*s}};
 const ARROWS=['→','↘','↓','↙','←','↖','↑','↗'];
 const windTxt=()=>{const w=hole.wind;if(!T.wind||w.mph<2)return'calm';return`wind ${w.mph} mph ${ARROWS[Math.round(w.a/(Math.PI/4))%8]}`};
 
@@ -95,6 +152,7 @@ const windTxt=()=>{const w=hole.wind;if(!T.wind||w.mph<2)return'calm';return`win
 function drawCourse(){
   ctx.fillStyle='#2e6a2b';ctx.fillRect(0,0,W,H);
   ctx.fillStyle='rgba(255,255,255,.035)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
+  for(const o of hole.oob)drawOob(o);
   const P=hole.pts;ctx.lineCap=ctx.lineJoin='round';
   const path=()=>{ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)ctx.lineTo(P[i].x,P[i].y)};
   path();ctx.strokeStyle='#4a9439';ctx.lineWidth=hole.fw+10;ctx.stroke();
@@ -115,7 +173,23 @@ function drawCourse(){
   ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=3;ctx.setLineDash([10,10]);ctx.strokeRect(1.5,1.5,W-3,H-3);ctx.setLineDash([]);
   circle(c.x,c.y,7,'#0b0b0b');
 }
-// Wind sock in the top-left corner of the course: arrow points where the wind blows.
+// Out of bounds: dark scrub with hatching, ringed by white stakes.
+function drawOob(o){
+  blobPath(o);ctx.fillStyle='#1f3a1c';ctx.fill();
+  ctx.save();blobPath(o);ctx.clip();ctx.strokeStyle='rgba(0,0,0,.28)';ctx.lineWidth=3;
+  for(let x=o.x-140;x<o.x+140;x+=12){ctx.beginPath();ctx.moveTo(x,o.y-110);ctx.lineTo(x+110,o.y+110);ctx.stroke()}
+  ctx.restore();
+  blobPath(o);ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.stroke();ctx.setLineDash([]);
+  o.pts.forEach((q,i)=>{if(i%4)return;circle(q.x,q.y+1.5,4,'rgba(0,0,0,.35)');circle(q.x,q.y,3.5,'#fff')});
+  ctx.font='700 12px Barlow,sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.7)';ctx.fillText('OUT OF BOUNDS',o.x,o.y+4);
+}
+// Top-down tree: shadow, canopy of a few overlapping circles, a highlight.
+function drawTree(t){
+  ctx.beginPath();ctx.ellipse(t.x+7,t.y+6,t.r*1.05,t.r*.9,0,0,7);ctx.fillStyle='rgba(0,0,0,.28)';ctx.fill();
+  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.38,t.y+Math.sin(a)*t.r*.38,t.r*.66,'#123816')}
+  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.36,t.y+Math.sin(a)*t.r*.36,t.r*.56,'#2f7d34')}
+  circle(t.x,t.y,t.r*.6,'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
+}
 function drawWind(){
   const w=hole.wind,x=48,y=48,calm=!T.wind||w.mph<2;
   ctx.fillStyle='rgba(9,11,8,.72)';ctx.beginPath();ctx.roundRect(14,14,150,68,12);ctx.fill();
@@ -147,14 +221,17 @@ function drawTrail(pts,alpha){if(pts.length<2)return;ctx.beginPath();pts.forEach
 function aimDir(p){return Math.atan2(hole.cup.y-p.ball.y,hole.cup.x-p.ball.x)+(p.aim||0)*Math.PI/180}
 function render(g){
   ctx=g;drawCourse();
-  if(fly)drawTrail(fly.trail,.55);
   const turn=S.turn,aiming=S.phase==='turn',cur=players.get(turn);
-  if(S.mode==='host'&&aiming&&cur){const c=clubFor(cur.ball),a=aimDir(cur),reach=c.vz?c.hv*2*c.vz/G:c.hv*c.hv/(2*SURF.green.dec);
-    ctx.setLineDash([8,8]);ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(cur.ball.x+Math.cos(a)*reach,cur.ball.y+Math.sin(a)*reach);ctx.stroke();ctx.setLineDash([]);
-    ctx.beginPath();ctx.arc(cur.ball.x+Math.cos(a)*reach,cur.ball.y+Math.sin(a)*reach,10,0,7);ctx.strokeStyle='#fff';ctx.stroke()}
+  // Aim line once a club is picked: dashed to the club's full-power distance.
+  if(S.mode==='host'&&aiming&&cur&&cur.club){const c=clubAt(cur.club,cur.ball),a=aimDir(cur),reach=maxYds(cur.club,cur.ball)*2*hole.k;
+    const ex=cur.ball.x+Math.cos(a)*reach,ey=cur.ball.y+Math.sin(a)*reach;
+    ctx.setLineDash([8,8]);ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();ctx.arc(ex,ey,10,0,7);ctx.strokeStyle='#fff';ctx.stroke();
+    ctx.font='700 13px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.55)';const lb=`${c.n} 100%`;ctx.strokeText(lb,ex,ey-16);ctx.fillStyle='#fff';ctx.fillText(lb,ex,ey-16)}
   for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
+  for(const t of hole.trees)drawTree(t);
   drawPin();
-  if(fly){const p=players.get(fly.id);drawBall(fly.x,fly.y,fly.z,p?p.color:'#fff','',false)}
+  if(fly){drawTrail(fly.trail,.55);const p=players.get(fly.id);drawBall(fly.x,fly.y,fly.z,p?p.color:'#fff','',false)}
   if(replay)drawReplay();
   drawWind();
 }
@@ -181,13 +258,16 @@ function startReplay(frames,color){
 }
 
 /* ---------- physics ---------- */
+// Power maps straight to distance: 75% power ≈ 75% of the club's full distance (air carry, or putt roll).
 function shoot(id,sw){
-  const p=players.get(id);if(!p)return;
-  const c=clubFor(p.ball),lie=surf(p.ball.x,p.ball.y);
-  const pen=lie==='rough'?.8:lie==='sand'?(c.n==='Wedge'?.8:.6):1;
-  const pow=clamp(+sw.p||0,.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*.35,hv=c.hv*pow*pen;
-  fly={id,x:p.ball.x,y:p.ball.y,z:0,vx:Math.cos(a)*hv,vy:Math.sin(a)*hv,vz:c.vz*(.45+.55*pow),spin:clamp(+sw.c||0,-1,1)*T.curve,air:c.vz>0,
-    from:{...p.ball},fromLie:lie,fromDist:distTo(p.ball),trail:[],rec:[],recT:0};
+  const p=players.get(id);if(!p||!p.club)return;
+  const c=clubAt(p.club,p.ball);
+  const pow=clamp(+sw.p||0,.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*.35;
+  const hv=c.vz?c.hv*pow:c.hv*Math.sqrt(pow);
+  // Trees the ball starts under don't block it, so you can always punch out.
+  const under=new Set(hole.trees.filter(t=>Math.hypot(t.x-p.ball.x,t.y-p.ball.y)<t.r+4));
+  fly={id,x:p.ball.x,y:p.ball.y,z:0,vx:Math.cos(a)*hv,vy:Math.sin(a)*hv,vz:c.vz,spin:clamp(+sw.c||0,-1,1)*T.curve,air:c.vz>0,
+    from:{...p.ball},fromLie:c.lie,fromDist:distTo(p.ball),trail:[],rec:[],recT:0,skip:under,tree:false};
   p.strokes++;S.phase='busy';lastShot={pow,club:c.n,spin:fly.spin};S.sfx(c.vz?'whoosh':'tap');S.banner();S.push();
 }
 function step(dt){
@@ -197,6 +277,10 @@ function step(dt){
     if(sp>1){const k=f.spin*190*dt/sp,vx=f.vx;f.vx-=f.vy*k;f.vy+=vx*k}
     const w=windVec();f.vx+=w.x*dt;f.vy+=w.y*dt;
     f.x+=f.vx*dt;f.y+=f.vy*dt;f.z+=f.vz*dt;f.vz-=G*dt;
+    // A low ball flying into a tree's canopy loses nearly all its speed and drops.
+    for(const t of hole.trees){if(f.skip.has(t)||f.z>t.h||Math.hypot(f.x-t.x,f.y-t.y)>t.r)continue;
+      f.skip.add(t);f.tree=true;S.sfx('leaves');
+      f.vx=-f.vx*rnd(.05,.18)+rnd(-25,25);f.vy=-f.vy*rnd(.05,.18)+rnd(-25,25);f.vz=Math.min(f.vz,0)*.3}
     if(f.z<=0){f.z=0;f.air=false;const s=surf(f.x,f.y);
       if(s==='water'||s==='oob')return penalty(s);
       S.sfx(s==='sand'?'sand':'thud');
@@ -206,8 +290,11 @@ function step(dt){
     const s=surf(f.x,f.y);if(s==='water'||s==='oob')return penalty(s);
     const ns=Math.max(0,sp-SURF[s].dec*dt);
     if(sp>0){f.vx*=ns/sp;f.vy*=ns/sp;const k=f.spin*25*dt/Math.max(sp,1),vx=f.vx;f.vx-=f.vy*k;f.vy+=vx*k}
+    // Rolling into a trunk bounces off it.
+    for(const t of hole.trees){const dx=f.x-t.x,dy=f.y-t.y,d=Math.hypot(dx,dy),tr=t.r*.3;
+      if(d<tr&&d>0){const nx=dx/d,ny=dy/d,dot=f.vx*nx+f.vy*ny;if(dot<0){f.vx=(f.vx-2*dot*nx)*.5;f.vy=(f.vy-2*dot*ny)*.5;f.x=t.x+nx*tr;f.y=t.y+ny*tr;f.tree=true;S.sfx('thud')}}}
     f.x+=f.vx*dt;f.y+=f.vy*dt;
-    if(Math.hypot(f.x-hole.cup.x,f.y-hole.cup.y)<7&&ns<170)return holed();
+    if(Math.hypot(f.x-hole.cup.x,f.y-hole.cup.y)<7&&ns<120)return holed();
     if(ns<3)return settle();
   }
   const tl=f.trail[f.trail.length-1];if(!tl||Math.hypot(tl.x-f.x,tl.y-f.y)>4)f.trail.push({x:f.x,y:f.y-f.z*.35});if(f.trail.length>90)f.trail.shift();
@@ -239,38 +326,47 @@ function holed(){
   finishShot(m);
 }
 function settle(){const p=players.get(fly.id);let m='';if(p){p.ball={x:fly.x,y:fly.y};
-  if(p.strokes>=PICKUP){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':''}}
+  if(p.strokes>=PICKUP){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':'';if(fly.tree)m=m?`Off the tree · ${m.toLowerCase()}`:'Off the tree'}}
   fly=null;S.phase='busy';if(m)S.toast(m);S.push();later(S.nextTurn,m?1100:600)}
 
 /* ---------- rounds and turns ---------- */
 const toTee=()=>{for(const p of players.values())p.ball={...hole.tee}};
 const stopAll=()=>{fly=null;replay=null;clearTimeout(pend);pend=null};
-function newPlayer(p){p.ball={...hole.tee};p.strokes=0;p.total=0;p.card=[];p.holed=S.phase==='done'}
+function newPlayer(p){p.ball={...hole.tee};p.strokes=0;p.total=0;p.card=[];p.club=null;p.holed=S.phase==='done'}
 // Farthest from the pin plays next. Ties (e.g. everyone on the tee): fewer strokes this hole first,
-// then the best score on the previous hole ("honours"), then join order.
+// then the best score on the previous hole ("honours"), then join order. Away players wait if anyone else can play.
 function pickNext(){
   const left=[...players.entries()].filter(([,p])=>!p.holed);
   if(!left.length)return null;
+  const here=left.filter(([,p])=>!p.away),pool=here.length?here:left;
   const prev=p=>p.card[holeNo-2]??99;
-  left.sort((a,b)=>{const d=distTo(b[1].ball)-distTo(a[1].ball);if(Math.abs(d)>1)return d;
+  pool.sort((a,b)=>{const d=distTo(b[1].ball)-distTo(a[1].ball);if(Math.abs(d)>1)return d;
     return(a[1].strokes-b[1].strokes)||(prev(a[1])-prev(b[1]))});
-  return left[0][0];
+  return pool[0][0];
+}
+function onTurn(id){const p=players.get(id);if(p){p.club=null;p.aim=0}}
+function onInput(id,m){
+  const p=players.get(id);if(!p||!m)return;
+  if(m.kind==='choose'){p.club=CLUB[m.v]?m.v:null;S.banner();S.push();return}
+  if(m.kind==='swing')shoot(id,m);
 }
 function newRound(){
   stopAll();
   if(holeNo>=HOLES){card=makeCard();holeNo=1;for(const p of players.values()){p.total=0;p.card=[]}}else holeNo++;
   hole=makeHole(card[holeNo-1]);
-  for(const p of players.values()){p.ball={...hole.tee};p.strokes=0;p.holed=false}
+  for(const p of players.values()){p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}
 }
-function resetRound(){stopAll();for(const p of players.values()){if(p.holed&&p.card[holeNo-1]!=null){p.total-=p.card[holeNo-1];p.card[holeNo-1]=null}p.ball={...hole.tee};p.strokes=0;p.holed=false}}
+function resetRound(){stopAll();for(const p of players.values()){if(p.holed&&p.card[holeNo-1]!=null){p.total-=p.card[holeNo-1];p.card[holeNo-1]=null}p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}}
 function regenerate(){stopAll();card=makeCard();holeNo=1;hole=makeHole(card[0]);toTee()}
 
 /* ---------- what screens and phones show ---------- */
 // Score relative to par for the holes a player has finished.
 function toPar(p){let s=0,par=0;p.card.forEach((v,i)=>{if(v!=null){s+=v;par+=card[i]}});const d=s-par;return d===0?'E':d>0?`+${d}`:`${d}`}
+const lieTxt=b=>{const l=surf(b.x,b.y);return LIENAME[l]?` · ${LIENAME[l]}`:''};
 function banner(p){
-  return{title:fly?`${p.name} swings`:replay?'Instant replay':`${p.name} is up`,color:p.color,
-    sub:`${clubFor(p.ball).n} · ${yds(p.ball)} yds · ${windTxt()} · stroke ${p.strokes+(S.phase==='turn'?1:0)}`,
+  const c=p.club?CLUB[p.club]:null;
+  return{title:fly?`${p.name} swings`:replay?'Instant replay':c?`${p.name} · ${c.n}`:`${p.name} is up`,color:p.color,
+    sub:`${c?`max ${maxYds(p.club,p.ball)} yds · `:S.phase==='turn'?'picking a club · ':''}pin ${yds(p.ball)} yds${lieTxt(p.ball)} · ${windTxt()} · stroke ${p.strokes+(S.phase==='turn'?1:0)}`,
     meter:fly&&lastShot?lastShot.pow:0};
 }
 function standings(){return[...players.values()].sort((a,b)=>a.total-b.total)}
@@ -282,30 +378,42 @@ function scores(){
   return{title:final?'Final scores':`Hole ${holeNo} complete`,sub,next:final?'Play another round':'Next hole',
     cols:['Hole','Total','To par'],rows:rows.map(p=>({name:p.name,color:p.color,vals:[p.holed?p.strokes:'–',p.total,toPar(p)]}))};
 }
-// Status text for one phone (id = null means a phone that isn't in the game yet).
-// a = true turns that phone's controls on.
+// Status for one phone (id = null means a phone that isn't in the game yet).
 function phoneView(id){
   const ph=S.phase,mine=id&&players.get(id),cur=players.get(S.turn),myTurn=!!id&&S.turn===id&&ph==='turn';
-  if(ph==='lobby')return{t:'You’re in!',s:'Waiting for the host to tee off.'};
+  if(ph==='lobby')return{t:'You’re in!',s:'Waiting to tee off.'};
   if(ph==='done'){
     if(holeNo>=HOLES){const r=standings(),place=mine?r.indexOf(mine)+1:0;
       return{t:place===1?'You win!':'Round complete',s:mine?`${mine.total} strokes (${toPar(mine)}) · ${['','1st','2nd','3rd'][place]||place+'th'} place`:'Check the big screen.'}}
     return{t:'Hole complete',s:mine?`You took ${mine.strokes} · total ${mine.total} (${toPar(mine)})`:'Check the big screen.'};
   }
-  if(myTurn)return{t:'You’re up!',s:`${clubFor(mine.ball).n} · ${yds(mine.ball)} yds · ${windTxt()} · stroke ${mine.strokes+1}`,a:true};
+  if(myTurn){
+    const b=mine.ball,d=yds(b),base=`Pin ${d} yds${lieTxt(b)} · ${windTxt()} · stroke ${mine.strokes+1}`;
+    if(!mine.club){
+      const onGreen=surf(b.x,b.y)==='green';
+      return{t:'You’re up! Pick a club',s:base,a:true,sel:null,
+        ch:CLUBS.map(c=>({v:c.id,t:c.n,s:c.vz?`flies ${maxYds(c.id,b)} yds`:`rolls ${maxYds(c.id,b)} yds`,hi:onGreen&&c.id==='putter'}))};
+    }
+    const c=CLUB[mine.club],mx=maxYds(mine.club,b);
+    return{t:'You’re up!',s:base,a:true,sel:mine.club,selTxt:`${c.n} · ${c.vz?'flies':'rolls'} up to ${mx} yds`,
+      pin:Math.round(d/mx*100),pinTxt:`Pin ${d} yds`};
+  }
   if(mine&&mine.holed&&!replay)return{t:'You’re in the hole',s:`${mine.strokes} strokes · waiting for the others`};
-  return{t:replay?'Instant replay':cur?`${cur.name} is up`:'Hang tight',s:fly?'Ball in the air…':'Watch the big screen.'};
+  if(mine&&cur===mine&&(fly||ph==='busy'))return{t:replay?'Instant replay':'Nice swing!',s:fly?'Ball in the air…':'Watch the big screen.'};
+  const who=cur?cur.name:'';
+  return{t:replay?'Instant replay':cur?(cur.away?`Waiting for ${who} to come back`:`${who} is up`):'Hang tight',s:fly?'Ball in the air…':'Watch the big screen.'};
 }
 
+hole=makeHole(card[0]);  // first hole (built here, after all helpers exist)
 return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
   layout:'swipe',layoutOpts:()=>({full:T.full}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
-  W,H,render,update,newPlayer,pickNext,
+  W,H,render,update,newPlayer,pickNext,onTurn,onInput,
   teeOff:toTee,newRound,resetRound,regenerate,
-  onInput:shoot,
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>`Hole ${holeNo}/${HOLES} · Par ${hole.par}`,
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
-  banner,scores,phoneView
+  banner,scores,phoneView,
+  _debug:{get hole(){return hole},surf,maxYds,clubAt,CLUBS}
 };
 };
