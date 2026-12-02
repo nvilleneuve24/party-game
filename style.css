@@ -40,9 +40,17 @@ input{font:800 22px Barlow,sans-serif;min-height:52px;padding:0 14px;border-radi
 .chip.done{opacity:.55}
 .dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff}
 .joincode{font-weight:700;color:var(--dim);white-space:nowrap}.joincode b{font-family:Bungee,sans-serif;color:#fff;font-size:22px;letter-spacing:.12em;font-weight:400}
-#banner{position:fixed;left:max(2vw,12px);bottom:max(2vh,12px);display:none;background:rgba(9,11,8,.88);border:1px solid var(--line);border-radius:14px;padding:12px 16px;z-index:2;max-width:min(520px,calc(100% - 24px))}
+#banner{position:fixed;left:12px;bottom:12px;display:none;background:rgba(9,11,8,.9);border:1px solid var(--line);border-radius:16px;padding:14px 18px;z-index:2;max-width:min(640px,calc(100% - 24px))}
 #banner.on{display:block}
-#banner .big{font-size:22px}
+#banner .big{font-size:26px}
+#banner .note{font-size:15px;font-weight:700}
+/* big shot tiles on the big screen: to pin / lie / wind */
+.bn-stats{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+.bn-stat{background:#161a15;border:1px solid var(--line);border-radius:12px;padding:8px 14px;min-width:118px;line-height:1.1}
+.bn-stat small{display:block;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.bn-stat b{display:flex;align-items:center;gap:8px;font:400 clamp(22px,2.3vw,32px) Bungee,sans-serif;margin-top:4px;white-space:nowrap}
+.bn-stat.w b{color:#ffb35c}
+.bn-stat .arr{display:inline-block;font-family:Barlow,sans-serif;font-weight:800}
 .meter{height:10px;border-radius:6px;background:#2a2f27;margin-top:8px;overflow:hidden;width:220px;max-width:100%}
 .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8fe36b,#ffd23f 70%,var(--red));transition:width .3s}
 #lobbycode{font-size:clamp(54px,12vw,96px);letter-spacing:.12em;color:#fff;margin:6px 0 4px}
@@ -72,8 +80,11 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 #phone{position:fixed;inset:0;display:none;flex-direction:column;gap:12px;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));background:var(--bg);z-index:4}
 #phone.on{display:flex}
 .ph-top{display:flex;justify-content:space-between;align-items:center;gap:10px;font-weight:700;color:var(--dim)}
-.ph-right{display:flex;align-items:center;gap:10px}
-.ph-right button{min-height:36px;padding:0 12px;font-size:14px}
+.ph-top .me{flex:1;min-width:0}
+.ph-top .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crown{flex:none;white-space:nowrap}
+#pMenuBtn{flex:none;width:46px;min-height:40px;padding:0;font-size:20px}
+.ph-info{margin:-6px 0 0;font-size:13px;font-weight:700;color:var(--dim)}
 .ph-top .me{display:flex;gap:8px;align-items:center;color:var(--ink)}
 #pstatus{font-size:clamp(24px,7vw,32px)}
 #psub{color:var(--dim);font-weight:700;margin-top:4px}
@@ -90,6 +101,7 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .chList{display:grid;gap:12px}
 .chList button{position:relative;min-height:64px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:22px;padding:0 16px 0 20px}
 .chList button small{font-size:15px;font-weight:700;color:#4a4f47;text-align:right}
+.chList button.picked{opacity:1;box-shadow:0 0 0 3px #fff}
 .chList button.rec{box-shadow:0 0 0 3px var(--turf)}
 .chList .recTag{position:absolute;top:-10px;left:14px;background:var(--turf);color:#08140a;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:99px;line-height:1.4}
 .sk{width:128px;height:46px;flex:none;overflow:visible}

@@ -44,9 +44,11 @@ const LIE={rough:{driver:.6,wedge:.8,putter:1},sand:{driver:.35,wedge:.8,putter:
 // Host-menu sliders.
 const tunables=[
   // How far you pull down (as a share of the swing pad's height) for 100% power.
-  {key:'pull',label:'Pull length for full power',min:.3,max:.85,step:.05,def:.55,fmt:v=>`${Math.round(v*100)}% of pad`},
+  {key:'pull',label:'Pull length for full power',min:.3,max:.85,step:.05,def:.5,fmt:v=>`${Math.round(v*100)}% of pad`},
   {key:'dist',label:'Shot distance',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'putt',label:'Putt strength',min:.6,max:1.4,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
+  // How much a flick that isn't straight up sends the ball off-line (radians of aim per radian of flick).
+  {key:'acc',label:'Flick accuracy penalty',min:.2,max:1,step:.05,def:.6,fmt:v=>v<.45?`${Math.round(v*100)}% (forgiving)`:v>.75?`${Math.round(v*100)}% (strict)`:`${Math.round(v*100)}%`},
   {key:'curve',label:'Curve from bent swipes',min:0,max:2,step:.1,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'wind',label:'Wind strength',min:0,max:2,step:.1,def:1,fmt:v=>v===0?'off':`${Math.round(v*100)}%`},
   {key:'build',label:'Players build each hole',lobby:true,desc:'Before every hole, everyone picks the length, wind, theme or a hazard on their phone.',toggle:true,min:0,max:1,step:1,def:1,fmt:v=>v?'On':'Off'}
@@ -319,7 +321,7 @@ function drawTrail(pts,alpha){if(pts.length<2)return;ctx.beginPath();pts.forEach
 function aimDir(p){return Math.atan2(hole.cup.y-p.ball.y,hole.cup.x-p.ball.x)+(p.aim||0)*Math.PI/180}
 function render(g){
   ctx=g;drawCourse();
-  if(build){drawBuild();drawWind();return}
+  if(build){drawBuild();return}
   const turn=S.turn,aiming=S.phase==='turn',cur=players.get(turn);
   for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
   for(const t of hole.trees)drawTree(t);
@@ -332,7 +334,6 @@ function render(g){
   drawPin();
   if(fly){drawTrail(fly.trail,.55);const p=players.get(fly.id);drawBall(fly.x,fly.y,fly.z,p?p.color:'#fff','',false)}
   if(replay)drawReplay();
-  drawWind();
 }
 function update(dt){
   // Four small physics steps per frame keeps fast balls from skipping over the cup.
@@ -362,7 +363,7 @@ function startReplay(frames,color){
 function shoot(id,sw){
   const p=players.get(id);if(!p||!p.club)return;
   const c=clubAt(p.club,p.ball);
-  const pow=clamp(+sw.p||0,.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*.35;
+  const pow=clamp(+sw.p||0,.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*T.acc;
   const hv=c.vz?c.hv*pow:c.hv*Math.sqrt(pow);
   // Trees the ball starts under don't block it, so you can always punch out.
   const under=new Set(hole.trees.filter(t=>Math.hypot(t.x-p.ball.x,t.y-p.ball.y)<t.r+4));
@@ -570,9 +571,20 @@ function toPar(p){let s=0,par=0;p.card.forEach((v,i)=>{if(v!=null){s+=v;par+=car
 const lieTxt=b=>{const l=surf(b.x,b.y);return LIENAME[l]?` · ${LIENAME[l]}`:''};
 function banner(p){
   const c=p.club?CLUB[p.club]:null;
-  return{title:fly?`${p.name} swings`:replay?'Instant replay':c?`${p.name} · ${c.n}`:`${p.name} is up`,color:p.color,
-    sub:`${c?`max ${maxYds(p.club,p.ball)} yds · `:S.phase==='turn'?'picking a club · ':''}pin ${yds(p.ball)} yds${lieTxt(p.ball)} · ${windTxt()} · stroke ${p.strokes+(S.phase==='turn'?1:0)}`,
+  const lie=surf(p.ball.x,p.ball.y),w=hole.wind,calm=!T.wind||w.mph<2;
+  return{title:fly?`${p.name} swings`:replay?'Instant replay':`${p.name} is up`,color:p.color,
+    sub:`${c?c.n:S.phase==='turn'?'Picking a club':''} · Stroke ${p.strokes+(S.phase==='turn'?1:0)} · Par ${hole.par}`,
+    // Big tiles: the first thing players look at before swinging.
+    stats:[{l:'To pin',v:`${yds(p.ball)} yds`},{l:'Lie',v:lie[0].toUpperCase()+lie.slice(1),w:lie==='rough'||lie==='sand'},
+      {l:'Wind',v:calm?'Calm':`${w.mph} mph`,arrow:calm?null:w.a}],
     meter:fly&&lastShot?lastShot.pow:0};
+}
+// Points the big-screen panel should avoid covering (world units): current ball, the pin, where the aim line ends.
+function focus(){
+  const pts=[{x:hole.cup.x,y:hole.cup.y}],cur=players.get(S.turn);
+  if(fly)pts.push({x:fly.x,y:fly.y});
+  if(cur){pts.push({...cur.ball});if(cur.club){const a=aimDir(cur),r=maxYds(cur.club,cur.ball)*2*hole.k;pts.push({x:cur.ball.x+Math.cos(a)*r,y:cur.ball.y+Math.sin(a)*r})}}
+  return pts;
 }
 function standings(){return[...players.values()].sort((a,b)=>a.total-b.total)}
 function scores(){
@@ -603,12 +615,13 @@ function phoneView(id){
     return{t:'Hole complete',s:mine?`You took ${mine.strokes} · total ${mine.total} (${toPar(mine)})`:'Check the big screen.'};
   }
   if(myTurn){
-    const b=mine.ball,d=yds(b),lie=surf(b.x,b.y),w=hole.wind,calm=!T.wind||w.mph<2;
-    const v={t:'Your shot',s:`Stroke ${mine.strokes+1} · Par ${hole.par}`,a:true,
-      stats:[{l:'To pin',v:`${d} yds`},{l:'Lie',v:lie[0].toUpperCase()+lie.slice(1),w:lie==='rough'||lie==='sand'},{l:'Wind',v:calm?'Calm':`${w.mph} mph ${ARROWS[Math.round(w.a/(Math.PI/4))%8]}`}]};
-    if(!mine.club){const rec=recommend(b);return{...v,sel:null,chT:'Pick a club',ch:CLUBS.map(c=>({v:c.id,t:c.n,sk:SKETCH[c.id],rec:c.id===rec}))}}
-    const mx=maxYds(mine.club,b);
-    return{...v,sel:mine.club,selTxt:CLUB[mine.club].n,selSk:SKETCH[mine.club],pin:Math.round(d/mx*100)};
+    // Distance, lie and wind live on the big screen now; the phone keeps room for the swing pad.
+    // inst: picking a club switches the phone straight away (it confirms with the host in the background).
+    const b=mine.ball,rec=recommend(b);
+    const v={t:'Your shot',s:`Stroke ${mine.strokes+1} · Par ${hole.par} · details on the big screen`,a:true,inst:true,
+      chT:'Pick a club',ch:CLUBS.map(c=>({v:c.id,t:c.n,sk:SKETCH[c.id],rec:c.id===rec}))};
+    if(!mine.club)return{...v,sel:null};
+    return{...v,sel:mine.club,selTxt:CLUB[mine.club].n,selSk:SKETCH[mine.club]};
   }
   if(mine&&mine.holed&&!replay)return{t:'You’re in the hole',s:`${mine.strokes} strokes · waiting for the others`};
   if(mine&&cur===mine&&(fly||ph==='busy'))return{t:replay?'Instant replay':'Nice swing!',s:fly?'Ball in the air…':'Watch the big screen.'};
@@ -619,13 +632,13 @@ function phoneView(id){
 hole=makeHole(randomCfg(card[0]));  // first hole (built here, after all helpers exist)
 return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
-  layout:'swipe',layoutOpts:()=>({pull:T.pull}),
+  layout:'swipe',layoutOpts:()=>({pull:T.pull,acc:T.acc}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
   W,H,render,update,newPlayer,pickNext,onTurn,onInput,
   teeOff,newRound,resetRound,regenerate,onSetupInput,
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>build?`Hole ${holeNo}/${HOLES} · building…`:`Hole ${holeNo}/${HOLES} · Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`,
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
-  banner,scores,phoneView,
+  banner,focus,scores,phoneView,
   _debug:{get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}
 };
 };

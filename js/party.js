@@ -41,7 +41,7 @@ function render(){
   game.render(ctx);
 }
 let last=performance.now();
-function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();requestAnimationFrame(loop)}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();if(mode==='host')placeBanner();requestAnimationFrame(loop)}
 
 /* ---------- players, the ★ Host, turns ---------- */
 function addPlayer(id,name){
@@ -107,6 +107,25 @@ function updateBanner(){
   $('#bnTitle').textContent=b.title;$('#bnTitle').style.color=b.color;
   $('#bnSub').textContent=b.sub;
   $('#bnMeter').style.width=`${Math.round((b.meter||0)*100)}%`;
+  const box=$('#bnStats');box.innerHTML='';box.hidden=!b.stats;
+  for(const t of b.stats||[]){const d=document.createElement('div');d.className='bn-stat'+(t.w?' w':'');
+    const l=document.createElement('small'),v=document.createElement('b');l.textContent=t.l;v.textContent=t.v;
+    if(t.arrow!=null){const a=document.createElement('span');a.className='arr';a.textContent='→';a.style.transform=`rotate(${+t.arrow}rad)`;v.append(a)}
+    d.append(l,v);box.appendChild(d)}
+  placeBanner(true);
+}
+// Keep the panel in a corner that isn't covering the ball, the pin or the aim line.
+let bCorner='bl',bCheck=0;
+function placeBanner(force){
+  const el=$('#banner');if(!el.classList.contains('on')||!game.focus)return;
+  const now=performance.now();if(!force&&now-bCheck<400)return;bCheck=now;
+  const w=el.offsetWidth+24,h=el.offsetHeight+24,top=$('#hud').offsetHeight+12,W=innerWidth,H=innerHeight;
+  const pts=game.focus().map(p=>({x:p.x*sc+ox,y:p.y*sc+oy}));
+  const rect={bl:[0,H-h],br:[W-w,H-h],tl:[0,top-12],tr:[W-w,top-12]};
+  const hits=c=>{const [x,y]=rect[c];return pts.filter(p=>p.x>x&&p.x<x+w&&p.y>y&&p.y<y+h).length};
+  if(hits(bCorner)){let best=bCorner;for(const c of ['bl','br','tl','tr'])if(hits(c)<hits(best))best=c;bCorner=best}
+  const s=el.style;s.left=bCorner[1]==='l'?'12px':'auto';s.right=bCorner[1]==='r'?'12px':'auto';
+  s.bottom=bCorner[0]==='b'?'12px':'auto';s.top=bCorner[0]==='t'?`${top}px`:'auto';
 }
 let tt;function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),1100)}
 function showScores(){
@@ -230,8 +249,8 @@ function analyze(P,pullPx){
   let c=clamp(-cm/len*3,-1,1);if(Math.abs(c)<.12)c=0;
   return{p:+clamp(depth/pullPx,.03,1).toFixed(3),a:+Math.atan2(dx,-dy).toFixed(3),c:+c.toFixed(3)};
 }
-// How far off-line the ball starts, in degrees (matches the host's ±0.8 × 0.35 mapping).
-const lineTxt=a=>{const d=clamp(a,-.8,.8)*.35*180/Math.PI;return Math.abs(d)<1?'on line':`${Math.abs(d).toFixed(0)}° ${d>0?'right':'left'}`};
+// How far off-line the ball starts, in degrees (matches the host's ±0.8 × accuracy-factor mapping).
+const lineTxt=(a,k=.6)=>{const d=clamp(a,-.8,.8)*k*180/Math.PI;return Math.abs(d)<1?'on line':`${Math.abs(d).toFixed(0)}° ${d>0?'right':'left'}`};
 const curveTxt=c=>c>.6?'slices right':c>.15?'fades right':c<-.6?'hooks left':c<-.15?'draws left':'straight';
 const powColor=p=>p<.5?'#8fe36b':p<.85?'#ffd23f':'#ff4338';
 // Small flight picture from numbers the host sends: {air:[landX,height], hops:[[x,h],…], roll:x} on a 0–100 track.
@@ -255,17 +274,19 @@ function Controller(root,send,{phone=false}={}){
   root.appendChild($('#ctlTpl').content.cloneNode(true));
   const q=s=>root.querySelector(s),pad=q('.pad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
   let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',stKey='',selKey='',holdT=null;
+  // A club tap shows straight away (pendSel) while the host confirms; null = a pending "Change".
+  let pendSel,pendInfo=null,pendT=0;
   const setAim=v=>{aim=clamp(v,-45,45);q('.aimLbl').textContent=aim===0?'Aim: at the pin':`Aim: ${Math.abs(aim)}° ${aim<0?'left':'right'}`;send({aim})};
   // Hold ◀ ▶ to keep turning.
   const hold=(btn,d)=>{const stop=()=>{clearTimeout(holdT);holdT=null};
     btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();setAim(aim+d);const rep=()=>{setAim(aim+d);holdT=setTimeout(rep,70)};holdT=setTimeout(rep,350)});
     ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop))};
   hold(q('.aimL'),-3);hold(q('.aimR'),3);
-  q('.chg').onclick=()=>send({input:{id:uid(),kind:'choose',v:null}});
+  q('.chg').onclick=()=>{if(view.inst){pendSel=null;pendT=Date.now()+4000;update(view,opts)}send({input:{id:uid(),kind:'choose',v:null}})};
   const size=()=>{const r=pad.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);cvs.width=r.width*d;cvs.height=r.height*d;g.setTransform(d,0,0,d,0,0);draw()};
   new ResizeObserver(size).observe(pad);
   const line=(pts,col,w,dash)=>{if(pts.length<2)return;g.setLineDash(dash||[]);g.strokeStyle=col;g.lineWidth=w;g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p.x,p.y):g.moveTo(p.x,p.y));g.stroke();g.setLineDash([])};
-  const pullPx=()=>pad.getBoundingClientRect().height*(+opts.pull||.55);
+  const pullPx=()=>pad.getBoundingClientRect().height*(+opts.pull||.5);
   const label=(txt,x,y,col)=>{g.font='800 12px Barlow,sans-serif';g.textAlign='right';g.fillStyle=col;g.fillText(txt,x,y)};
   // Guide lines from where the finger went down: Pin (how far to pull for the pin) and 100%.
   function guides(P0,pin,w){
@@ -294,7 +315,7 @@ function Controller(root,send,{phone=false}={}){
     live=[{x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp}];trace=null;q('.demo').hidden=true;q('.hint').textContent='';draw();e.preventDefault()});
   // While pulling, the power meter fills live.
   pad.addEventListener('pointermove',e=>{if(!live)return;const r=pad.getBoundingClientRect();live.push({x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp});
-    const pw=Math.round(depthPow(live)*100);q('.pow').style.width=`${pw}%`;q('.dist').hidden=false;
+    const pw=Math.round(depthPow(live)*100);q('.pow').style.width=`${pw}%`;
     const lowest=Math.max(...live.map(p=>p.y)),cur=live[live.length-1].y;
     q('.feed').textContent=cur<lowest-12?`Power ${pw}% · now flick!`:`Power ${pw}%${pw>=100?' (max)':''}`;draw()});
   pad.addEventListener('pointerup',()=>{if(!live)return;const pts=live;live=null;
@@ -303,14 +324,17 @@ function Controller(root,send,{phone=false}={}){
       q('.feed').textContent=s.err==='pull'?'Pull down to set power, then flick up.':'Swing cancelled: flick up to hit. Pull again.';
       q('.hint').textContent='Pull down to set power… then flick up ↑';return}
     trace={pts,s,pin:view.pin};draw();
-    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${lineTxt(s.a)} · ${curveTxt(s.c)}`;
+    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${lineTxt(s.a,+opts.acc||.6)} · ${curveTxt(s.c)}`;
     q('.pow').style.width=`${Math.round(s.p*100)}%`;
     try{localStorage.setItem('party-swings',(+localStorage.getItem('party-swings')||0)+1)}catch(e){}
     send({input:{id:uid(),kind:'swing',...s}});
   });
   pad.addEventListener('pointercancel',()=>{live=null;draw()});
   function update(v,o){
-    v=v||{};const was=active;active=!!v.a;view=v;opts=o||{};
+    v=v||{};view=v;opts=o||{};
+    if(pendSel!==undefined){if(!v.a||v.sel===pendSel||Date.now()>pendT)pendSel=undefined;
+      else v={...v,sel:pendSel,...(pendSel?{selTxt:pendInfo.t,selSk:pendInfo.sk}:{})}}
+    const was=active;active=!!v.a;
     if(active&&!was){trace=null;live=null;q('.feed').textContent='';q('.pow').style.width='0%';setAim(0);
       if(phone){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}}
     const choosing=active&&v.ch&&!v.sel,ready=active&&!!v.sel;
@@ -324,10 +348,17 @@ function Controller(root,send,{phone=false}={}){
         const t=document.createElement('span');t.textContent=c.t;b.append(t);
         if(c.sk)b.append(sketch(c.sk));else if(c.s){const sm=document.createElement('small');sm.textContent=c.s;b.append(sm)}
         if(c.rec){const r=document.createElement('span');r.className='recTag';r.textContent='Recommended';b.append(r)}
-        b.onclick=()=>send({input:{id:uid(),kind:'choose',v:c.v}});list.appendChild(b)}}}else chKey='';
+        b.onclick=()=>{
+          if(view.inst){pendSel=c.v;pendInfo=c;pendT=Date.now()+4000;send({input:{id:uid(),kind:'choose',v:c.v}});update(view,opts);return}
+          // Other picks: light the tapped button and lock the list until the next question arrives.
+          list.querySelectorAll('button').forEach(x=>x.disabled=true);b.classList.add('picked');
+          send({input:{id:uid(),kind:'choose',v:c.v}});
+          const k=chKey;setTimeout(()=>{if(chKey===k)list.querySelectorAll('button').forEach(x=>{x.disabled=false;x.classList.remove('picked')})},4000)};
+        list.appendChild(b)}}}else chKey='';
     q('.sel').hidden=!ready;
     if(ready){const k2=JSON.stringify([v.selTxt,v.selSk]);if(k2!==selKey){selKey=k2;q('.selTxt').textContent=v.selTxt||'';const box=q('.selSk');box.innerHTML='';if(v.selSk)box.append(sketch(v.selSk))}}
-    const showDist=(ready&&v.pin!=null)||(!!trace&&!!trace.s);q('.dist').hidden=!showDist;
+    // The meter is always there while you can swing, so nothing shifts under your finger mid-pull.
+    const showDist=ready||(!!trace&&!!trace.s);q('.dist').hidden=!showDist;
     const pin=q('.pin');pin.hidden=!(ready&&v.pin!=null);
     if(ready&&v.pin!=null){const at=clamp(v.pin,0,100);pin.style.left=`${at}%`;pin.classList.toggle('r',at>78);pin.classList.toggle('l',at<22);
       pin.querySelector('span').textContent=v.pin>100?'Pin is past 100% ▶':`Pin ${v.pin}%`}
@@ -371,7 +402,7 @@ function phoneRender(){
   const mine=(st.pl||[]).find(x=>x.id===pid);
   const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
-  $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · ${code}`;
+  $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · Code ${code}`;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
   pctl.update(v,st.lo);
   // ★ Host controls
