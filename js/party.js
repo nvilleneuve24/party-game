@@ -15,7 +15,8 @@ const COLORS=['#ff4338','#ffd23f','#3fa7ff','#c86bff','#ff8c42','#2ee6c9','#ff6f
 // A phone checks in every 4 s; silent for 9 s = away. Away on their turn for 8 s more = skipped.
 const QUIET_MS=9000,AWAY_MS=500,SKIP_AWAY_MS=8000,LOBBY_DROP_MS=20000;
 let mode='start',room=null,rr=null,code='';
-// phase: 'lobby' → 'turn' (waiting on the current player) → 'busy' (shot/move playing out) → … → 'done' (scoreboard)
+// phase: 'lobby' → ['setup' (players build the next round on their phones)] → 'turn' (waiting on the current player)
+//        → 'busy' (shot/move playing out) → … → 'done' (scoreboard)
 let phase='lobby',turn=null,joinSeq=0;
 const players=new Map();
 
@@ -60,15 +61,20 @@ function nextTurn(){
   turn=id;phase='turn';if(fresh&&game.onTurn)game.onTurn(id);
   updateBanner();chips();push();if(fresh)Sfx.play('turn');
 }
-function handleInput(id,m){if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}}
-function teeOff(){if(!$('#lobby').classList.contains('on')||!players.size)return;$('#lobby').classList.remove('on');game.teeOff();nextTurn()}
+function handleInput(id,m){
+  if(phase==='setup'){if(game.onSetupInput)game.onSetupInput(id,m);return}
+  if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}
+}
+// The game's round functions return true when it starts a setup phase; it calls nextTurn() itself when that's done.
+function teeOff(){if(!$('#lobby').classList.contains('on')||!players.size)return;$('#lobby').classList.remove('on');turn=null;if(game.teeOff())afterSetupStart();else nextTurn()}
+function afterSetupStart(){turn=null;updateBanner();chips();push()}
 function newRound(){
-  game.newRound();
-  $('#scores').classList.remove('on');chips();nextTurn();
+  turn=null;const wait=game.newRound();
+  $('#scores').classList.remove('on');if(wait)afterSetupStart();else{chips();nextTurn()}
 }
 function resetRound(){
-  game.resetRound();
-  $('#scores').classList.remove('on');if($('#lobby').classList.contains('on')){chips();push();return}
+  const wait=game.resetRound();
+  $('#scores').classList.remove('on');if(wait){afterSetupStart();return}if($('#lobby').classList.contains('on')){chips();push();return}
   toast(W.resetToast);turn=null;nextTurn();
 }
 function skipRound(){if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound()}
@@ -131,7 +137,7 @@ function push(){
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
     pv,dv:decorate(game.phoneView(null),null,lead),
-    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
+    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 async function startHost(){
   mode='host';$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();resize();
@@ -192,12 +198,16 @@ const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
 $('#mSound').onclick=()=>{runCmd({c:'sound'});Sfx.play('turn')};
 // Tuning: sliders come from the game; values are saved on this computer.
 const TKEY='party-tune-'+GAME;let saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
-$('#tunes').innerHTML=(game.tunables||[]).map(t=>`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
+// Toggles (t.toggle) show as an on/off button; everything else is a slider.
+$('#tunes').innerHTML=(game.tunables||[]).map(t=>t.toggle?`<div class="row tgl"><span>${esc(t.label)}</span><button class="alt sm" id="tr-${t.key}"></button></div>`
+  :`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
 function applyTune(t,v,save){
-  v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v;
+  v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;
+  if(t.toggle)$('#tr-'+t.key).textContent=t.fmt?t.fmt(v):v;else{$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v}
   if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
 }
-for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);$('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
+for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);
+  if(t.toggle)$('#tr-'+t.key).onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else $('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
 $('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
 
 /* ---------- control layout: swipe pad ---------- */
@@ -283,7 +293,7 @@ function Controller(root,send,{phone=false}={}){
     if(choosing){const key=JSON.stringify(v.ch)+v.chT;if(key!==chKey){chKey=key;q('.chT').textContent=v.chT||'';const list=q('.chList');list.innerHTML='';
       for(const c of v.ch){const b=document.createElement('button');if(c.rec)b.className='rec';
         const t=document.createElement('span');t.textContent=c.t;b.append(t);
-        if(c.sk)b.append(sketch(c.sk));
+        if(c.sk)b.append(sketch(c.sk));else if(c.s){const sm=document.createElement('small');sm.textContent=c.s;b.append(sm)}
         if(c.rec){const r=document.createElement('span');r.className='recTag';r.textContent='Recommended';b.append(r)}
         b.onclick=()=>send({input:{id:uid(),kind:'choose',v:c.v}});list.appendChild(b)}}}else chKey='';
     q('.sel').hidden=!ready;
@@ -354,6 +364,10 @@ function fillPMenu(m){
   const box=$('#ptunes');
   for(const t of m.t||[]){
     let row=box.querySelector(`[data-k="${CSS.escape(t.k)}"]`);
+    if(!row&&t.tg){row=document.createElement('div');row.className='row tgl';row.dataset.k=t.k;
+      const l=document.createElement('span'),b=document.createElement('button');l.textContent=t.l;b.className='alt sm';
+      b.onclick=()=>sendCmd('tune',{k:t.k,v:+row.dataset.v?0:1});row.append(l,b);box.appendChild(row)}
+    if(t.tg){row.dataset.v=t.v;row.querySelector('button').textContent=t.x;continue}
     if(!row){row=document.createElement('label');row.className='tune';row.dataset.k=t.k;
       const l=document.createElement('span'),b=document.createElement('b'),r=document.createElement('input');
       l.textContent=t.l;r.type='range';r.min=t.min;r.max=t.max;r.step=t.step;r.value=t.v;

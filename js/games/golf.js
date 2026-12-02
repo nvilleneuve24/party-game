@@ -12,7 +12,9 @@
      render(ctx)   draw the world (canvas is already scaled to W×H)
      update(dt)    advance the simulation
      newPlayer(p)  set up game fields on a newly joined player
-     teeOff / newRound / resetRound / regenerate   round control
+     teeOff / newRound / resetRound / regenerate   round control (first three return true when a
+                   setup phase starts: players build the hole on their phones, then the game calls S.nextTurn())
+     onSetupInput(id,m)  a player's pick during setup (S.phase==='setup')
      pickNext()    id of who plays next, or null when the hole/round is over (skips p.away if it can)
      onTurn(id)    a new turn starts for this player
      onInput(id,m) a player's message (only called on their turn): {kind:'choose',v} or {kind:'swing',p,a,c}
@@ -45,67 +47,141 @@ const tunables=[
   {key:'dist',label:'Shot distance',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'putt',label:'Putt strength',min:.6,max:1.4,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'curve',label:'Curve from bent swipes',min:0,max:2,step:.1,def:1,fmt:v=>`${Math.round(v*100)}%`},
-  {key:'wind',label:'Wind strength',min:0,max:2,step:.1,def:1,fmt:v=>v===0?'off':`${Math.round(v*100)}%`}
+  {key:'wind',label:'Wind strength',min:0,max:2,step:.1,def:1,fmt:v=>v===0?'off':`${Math.round(v*100)}%`},
+  {key:'build',label:'Players build each hole',toggle:true,min:0,max:1,step:1,def:1,fmt:v=>v?'On':'Off'}
 ];
 const T={};for(const t of tunables)T[t.key]=t.def;
 const players=S.players;
 let card=makeCard(),holeNo=1,hole=null,fly=null,lastShot=null,replay=null,pend=null,ctx=null;
 
 /* ---------- course ---------- */
-// A 9-hole card: two par 3s, five par 4s, two par 5s, shuffled (par 36).
+// A 9-hole card: two par 3s, five par 4s, two par 5s, shuffled (par 36). In builder mode players overwrite each par.
 function makeCard(){const c=[3,3,4,4,4,4,4,5,5];for(let i=c.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[c[i],c[j]]=[c[j],c[i]]}return c}
 const norm=(x,y)=>{const l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}};
-// Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer;
-// the whole hole is drawn "zoomed out" (fairway, green, rough, bunkers shrink) so a yard means the same everywhere.
+const pick=a=>a[Math.floor(Math.random()*a.length)];
 // Layout, like console golf games: fairway → a band of rough → dark out-of-bounds everywhere else.
-const ROUGH=70;   // width of the rough band beside the fairway (world units, ×k)
-function makeHole(par){
-  const k=par===5?.66:1;
+const ROUGH=70;   // width of the rough band beside the fairway (world units)
+// Themes change the look and the shape of a hole.
+const THEMES={
+  classic:{n:'Classic',d:'Fairway, rough, a few trees',fw:1,rough:1,trees:1,forest:true},
+  forest:{n:'Forest',d:'Trees crowd the fairway',fw:1,rough:.8,trees:2,forest:true},
+  narrow:{n:'Narrow',d:'A thin strip of fairway',fw:.66,rough:.6,trees:.7,forest:true},
+  island:{n:'Island green',d:'Water all around the green',fw:1,rough:1,trees:.7,forest:true,island:true},
+  links:{n:'Links',d:'Seaside: no trees, pot bunkers',fw:1.1,rough:1.15,trees:0,forest:false,pots:true,colors:{rough:'#7f9c45',oob:'#5a6a2c',stripe:'rgba(0,0,0,.14)'}}
+};
+const ZONES={tee:'Off the tee',landing:'Landing zone',green:'By the green'};
+// Random setup used when players aren't building (or didn't pick in time).
+function randomWind(){const mph=Math.round(Math.pow(Math.random(),1.4)*15);return{mph,a:rnd(0,Math.PI*2)}}
+function randomCfg(par){return{par,theme:'classic',wind:randomWind(),hazards:[{type:'pond',zone:pick(['tee','landing','green','landing'])}]}}
+// Point at distance s along the fairway line, with its direction (t) and sideways (n) vectors.
+function along(P,s){
+  for(let i=0;i<P.length-1;i++){const A=P[i],B=P[i+1],l=Math.hypot(B.x-A.x,B.y-A.y);
+    if(s<=l||i===P.length-2){const u=clamp(s/l,0,1),t=norm(B.x-A.x,B.y-A.y);return{x:A.x+(B.x-A.x)*u,y:A.y+(B.y-A.y)*u,t,n:{x:-t.y,y:t.x}}}s-=l}
+}
+const pathLen=P=>P.slice(1).reduce((a,q,i)=>a+Math.hypot(q.x-P[i].x,q.y-P[i].y),0);
+// Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer;
+// greens, bunkers and ponds are drawn "zoomed out" so a yard means the same everywhere.
+function makeHole(cfg){
+  const par=cfg.par,th=THEMES[cfg.theme]||THEMES.classic,k=par===5?.66:1;
   const cup={x:rnd(850,915),y:rnd(110,450)};
   let tee,pts;
   if(par===3){tee={x:rnd(400,480),y:rnd(150,410)};pts=[tee,{x:(tee.x+cup.x)/2,y:clamp((tee.y+cup.y)/2+rnd(-50,50),130,430)},cup]}
   else{tee={x:70,y:rnd(130,430)};pts=[tee,{x:340,y:rnd(130,430)},{x:620,y:rnd(130,430)},cup]}
   // Par 5 keeps a wider fairway and full-width rough than strict zooming would give, so long holes stay fair.
-  const fw=110*(par===5?.82:1),gr=72*k,rough=ROUGH;
-  // Water sits on or beside the fairway (a carry or a side hazard), never off in the out-of-bounds.
-  const wSeg=par===3?0:1,A=pts[wSeg],B=pts[wSeg+1],wt=par===3?rnd(.35,.6):rnd(.2,.8),nv=norm(-(B.y-A.y),B.x-A.x),wo=rnd(-1,1)*(fw/2+rough*.4);
-  const wx=A.x+(B.x-A.x)*wt+nv.x*wo,wy=A.y+(B.y-A.y)*wt+nv.y*wo;
-  const water=par===3?blob(wx,wy,rnd(50,68),rnd(36,50),[.14,.12,.05]):blob(wx,wy,rnd(62,84)*k,rnd(42,58)*k,[.14,.12,.05]);
-  const bunker=(x,y)=>{const r=rnd(22,30)*k;return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
-  // Hazards must not overlap: a new bunker tries up to 12 spots until it's clear of the water and other bunkers.
-  const sand=[],clear=b=>[water,...sand].every(o=>Math.hypot(o.x-b.x,o.y-b.y)>blobR(o)+blobR(b)+12);
-  const place=spot=>{for(let i=0;i<12;i++){const q=spot(),b=bunker(q.x,q.y);if(clear(b)){sand.push(b);return}}};
+  const fw=110*(par===5?.82:1)*th.fw,gr=72*k,rough=ROUGH*th.rough;
+  const h={par,k,theme:cfg.theme||'classic',tee,cup,pts,L:pathLen(pts),waters:[],streams:[],sand:[],trees:[],fw,gr,rough,
+    island:th.island?gr+46*k:0,wind:cfg.wind||randomWind(),picks:cfg.picks||[],art:null};
+  for(const hz of cfg.hazards||[])addHazard(h,hz.type,hz.zone);
+  // Base bunkers: two by the green (pot bunkers on links), one beside the fairway on longer holes.
   const a0=rnd(0,6.28),gd=gr+24*k;
-  for(let i=0;i<2;i++)place(()=>{const a=a0+i*rnd(1.6,2.6)+rnd(-.6,.6);return{x:cup.x+Math.cos(a)*gd,y:clamp(cup.y+Math.sin(a)*gd,30,530)}});
-  const side=(P,off)=>()=>{const n=norm(-(P[1].y-P[0].y),P[1].x-P[0].x),sd=Math.random()<.5?-1:1,t=rnd(.45,.9);return{x:P[0].x+(P[1].x-P[0].x)*t+n.x*off*sd,y:P[0].y+(P[1].y-P[0].y)*t+n.y*off*sd}};
-  if(par!==3)place(side([pts[1],pts[2]],fw/2+8*k));
-  if(par===5)place(side([pts[0],pts[1]],fw/2+8*k));
-  // Wind: 0–15 mph, any direction; calm-ish more often than not.
-  const mph=Math.round(Math.pow(Math.random(),1.4)*15),wa=rnd(0,Math.PI*2);
-  const h={par,k,tee,cup,pts,water,sand,trees:[],fw,gr,rough,wind:{mph,a:wa},art:null};
-  placeTrees(h);
+  if(!h.island)for(let i=0;i<(th.pots?3:2);i++)placeBunker(h,()=>{const a=a0+i*rnd(1.6,2.6)+rnd(-.6,.6);return{x:cup.x+Math.cos(a)*gd,y:clamp(cup.y+Math.sin(a)*gd,30,530)}},th.pots?.7:1);
+  const side=(lo,hi)=>()=>{const q=along(pts,h.L*rnd(lo,hi)),sd=Math.random()<.5?-1:1;return{x:q.x+q.n.x*(fw/2+8*k)*sd,y:q.y+q.n.y*(fw/2+8*k)*sd}};
+  if(par!==3)placeBunker(h,side(.45,.75));
+  if(th.pots)for(let i=0;i<4;i++)placeBunker(h,side(.2,.85),.65);
+  placeTrees(h,th);
   return h;
 }
+// Does a new shape keep clear of water, streams and sand already on the hole?
+function clearOf(h,b,gap=12){
+  const r=blobR(b);
+  if(h.waters.some(o=>Math.hypot(o.x-b.x,o.y-b.y)<blobR(o)+r+gap))return false;
+  if(h.sand.some(o=>Math.hypot(o.x-b.x,o.y-b.y)<blobR(o)+r+gap))return false;
+  if(h.streams.some(st=>polyDist(st.pts,b)<st.w/2+r+gap))return false;
+  if(h.island&&Math.hypot(b.x-h.cup.x,b.y-h.cup.y)<h.island+r+gap)return false;
+  return true;
+}
+const bunkerShape=(h,x,y,sz=1)=>{const r=rnd(22,30)*h.k*sz;return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
+// A bunker tries up to 12 spots until it's clear of everything else.
+function placeBunker(h,spot,sz=1){for(let i=0;i<12;i++){const q=spot(),b=bunkerShape(h,q.x,q.y,sz);if(clearOf(h,b)&&safeSpot(h,b)){h.sand.push(b);return true}}return false}
+// Nothing goes on the tee box or the green.
+function safeSpot(h,b){const r=blobR(b);return Math.hypot(b.x-h.tee.x,b.y-h.tee.y)>r+60&&Math.hypot(b.x-h.cup.x,b.y-h.cup.y)>h.gr+r+8}
+// Where along the hole a zone is: off the tee, where drives land, or just short of the green.
+// `spread` widens the search when the first spots don't fit.
+function zoneS(h,zone,spread=1){
+  const L=h.L,endS=L-(h.gr+70*h.k);
+  const s=zone==='tee'?clamp(L*.28,120,endS-120):zone==='green'?endS:(h.par===3?L*.5:clamp(420*h.k,L*.35,L*.68));
+  return clamp(s+rnd(-25,25)*spread,90,L-h.gr-30);
+}
+// Hazards players can add (or the random course uses).
+// A player's pick should always show up: keep trying wider spots, and late on, clear a bunker out of the way.
+function addHazard(h,type,zone,fallback=true){
+  const k=h.k,fw=h.fw,clearSand=(test)=>{h.sand=h.sand.filter(b=>!test(b))};
+  for(let tries=0;tries<40;tries++){
+    const late=tries>=20,q=along(h.pts,zoneS(h,zone,1+tries/8));
+    if(type==='pond'){
+      const sz=tries>30?.8:1,off=rnd(-1,1)*(fw/2+20),b=blob(q.x+q.n.x*off,q.y+q.n.y*off,rnd(55,78)*k*sz,rnd(38,52)*k*sz,[.14,.12,.05]);
+      if(late&&safeSpot(h,b))clearSand(o=>Math.hypot(o.x-b.x,o.y-b.y)<blobR(o)+blobR(b)+6);
+      if(safeSpot(h,b)&&clearOf(h,b,6)){h.waters.push(b);return true}
+    }else if(type==='stream'){
+      // A thin wavy creek straight across the hole: you have to carry it.
+      const span=fw/2+h.rough+40,ph=rnd(0,6.28),P=[];
+      for(let i=-14;i<=14;i++){const u=i/14*span,w=Math.sin(i*.55+ph)*14;P.push({x:q.x+q.n.x*u+q.t.x*w,y:q.y+q.n.y*u+q.t.y*w})}
+      const st={pts:P,w:18*Math.max(k,.8)};
+      const roomy=Math.hypot(q.x-h.tee.x,q.y-h.tee.y)>110&&Math.hypot(q.x-h.cup.x,q.y-h.cup.y)>h.gr+50&&P.every(p=>Math.hypot(p.x-h.tee.x,p.y-h.tee.y)>60&&Math.hypot(p.x-h.cup.x,p.y-h.cup.y)>h.gr+st.w);
+      if(roomy&&late)clearSand(o=>polyDist(P,o)<blobR(o)+st.w);
+      if(roomy&&!h.waters.some(o=>polyDist(P,o)<blobR(o)+10)&&!h.streams.some(o=>polyDist(P,o.pts[14])<120)&&!h.sand.some(o=>polyDist(P,o)<blobR(o)+st.w)){h.streams.push(st);return true}
+    }else if(type==='bunkers'){
+      const spots=[[-1,-35],[1,15],[0,60]];let n=0;
+      for(const [sd,dl] of spots){const off=sd*(fw/2-6),x=q.x+q.n.x*off+q.t.x*dl,y=q.y+q.n.y*off+q.t.y*dl;
+        n+=placeBunker(h,()=>({x:x+rnd(-12,12),y:y+rnd(-12,12)}),sd===0?.75:1)?1:0}
+      if(n)return true;
+    }else if(type==='trees'){
+      // A cluster in the rough on both sides, one leaning over the fairway edge.
+      for(let i=0;i<6;i++){const sd=i%2?1:-1,off=i===5?fw/2-10:fw/2+rnd(10,h.rough-14),dl=rnd(-80,80),r=rnd(20,27)*k;
+        const x=q.x+q.n.x*off*sd+q.t.x*dl,y=q.y+q.n.y*off*sd+q.t.y*dl;
+        if(Math.hypot(x-h.tee.x,y-h.tee.y)>90&&Math.hypot(x-h.cup.x,y-h.cup.y)>h.gr+30&&h.trees.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+10))
+          h.trees.push({x,y,r,h:55,s:rnd(0,6.28),dark:false})}
+      return true;
+    }
+  }
+  // Didn't fit where it was asked for: put it in another zone rather than lose it.
+  if(fallback)for(const z of Object.keys(ZONES))if(z!==zone&&addHazard(h,type,z,false))return true;
+  return false;
+}
+function polyDist(P,p){let d=Infinity;for(let i=0;i<P.length-1;i++)d=Math.min(d,segDist(p,P[i],P[i+1]));return d}
 // Is a point inside the playable area (fairway + rough band, green surround, tee)?
 function inPlay(h,x,y){
   const P=h.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<h.fw/2+h.rough)return true;
-  return Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+h.rough*.8;
+  return Math.hypot(x-h.cup.x,y-h.cup.y)<Math.max(h.gr+h.rough*.8,h.island+h.rough*.5);
 }
 // Trees: a few in the rough along the fairway (in play), plus a dark forest out of bounds (scenery that also blocks).
-function placeTrees(h){
-  const P=h.pts,want=h.par===3?rnd(3,5)|0:rnd(5,8)|0,out=h.trees,k=h.k;
+function placeTrees(h,th){
+  const P=h.pts,k=h.k,out=h.trees,want=Math.round((h.par===3?rnd(3,5):rnd(5,8))*th.trees);
   const fits=(x,y,r,gap)=>{
     if(x<-10||y<-10||x>W+10||y>H+10)return false;
     for(let j=0;j<P.length-1;j++)if(segDist({x,y},P[j],P[j+1])<h.fw/2+4)return false;
-    if(Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+40*k||Math.hypot(x-h.tee.x,y-h.tee.y)<110*k)return false;
-    for(const b of [h.water,...h.sand])if(Math.hypot(x-b.x,y-b.y)<r+90&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
+    if(Math.hypot(x-h.cup.x,y-h.cup.y)<Math.max(h.gr+40*k,h.island+r)||Math.hypot(x-h.tee.x,y-h.tee.y)<110*k)return false;
+    for(const b of [...h.waters,...h.sand])if(Math.hypot(x-b.x,y-b.y)<r+90&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
+    if(h.streams.some(st=>polyDist(st.pts,{x,y})<st.w/2+r))return false;
     return out.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+gap);
   };
   const add=(x,y,r,gap,dark)=>{if(fits(x,y,r,gap)){out.push({x,y,r,h:55,s:rnd(0,6.28),dark});return true}return false};
-  const along=off=>{const j=Math.floor(rnd(0,P.length-1)),t=rnd(.1,.9),A=P[j],B=P[j+1],nv=norm(-(B.y-A.y),B.x-A.x),sd=Math.random()<.5?-1:1;return{x:A.x+(B.x-A.x)*t+nv.x*off*sd,y:A.y+(B.y-A.y)*t+nv.y*off*sd}};
-  let inPlayN=0;for(let n=0;n<300&&inPlayN<want;n++){const r=rnd(20,28)*k,q=along(h.fw/2+rnd(14,h.rough-r*.6));if(add(q.x,q.y,r,26,false))inPlayN++}
-  for(let n=0;n<500&&out.length<inPlayN+34;n++){const r=rnd(22,32)*k,q=Math.random()<.6?along(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
-    if(!inPlay(h,q.x,q.y)&&!inPlay(h,q.x+r*.7,q.y)&&!inPlay(h,q.x-r*.7,q.y)&&!inPlay(h,q.x,q.y+r*.7)&&!inPlay(h,q.x,q.y-r*.7))add(q.x,q.y,r,4,true)}
+  const side=off=>{const q=along(P,rnd(.05,.95)*h.L),sd=Math.random()<.5?-1:1;return{x:q.x+q.n.x*off*sd,y:q.y+q.n.y*off*sd}};
+  let n=0;for(let i=0;i<400&&n<want;i++){const r=rnd(20,28)*k,q=side(h.fw/2+rnd(14,Math.max(16,h.rough-r*.6)));if(add(q.x,q.y,r,26,false))n++}
+  if(!th.forest)return;
+  const base=out.length;
+  for(let i=0;i<500&&out.length<base+34;i++){const r=rnd(22,32)*k,q=Math.random()<.6?side(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
+    if([[0,0],[.7,0],[-.7,0],[0,.7],[0,-.7]].every(([a,b])=>!inPlay(h,q.x+a*r,q.y+b*r)))add(q.x,q.y,r,4,true)}
 }
 // Rough radius of a blob (farthest outline point from its centre).
 const blobR=b=>Math.max(...b.pts.map(q=>Math.hypot(q.x-b.x,q.y-b.y)));
@@ -119,9 +195,12 @@ function inBlob(b,x,y){let ins=false;const P=b.pts;for(let i=0,j=P.length-1;i<P.
 function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
 function surf(x,y){
   if(x<0||y<0||x>W||y>H)return'oob';
-  if(inBlob(hole.water,x,y))return'water';
+  for(const w of hole.waters)if(inBlob(w,x,y))return'water';
+  for(const st of hole.streams)if(polyDist(st.pts,{x,y})<st.w/2)return'water';
   for(const s of hole.sand)if(inBlob(s,x,y))return'sand';
-  if(Math.hypot(x-hole.cup.x,y-hole.cup.y)<hole.gr)return'green';
+  const dc=Math.hypot(x-hole.cup.x,y-hole.cup.y);
+  if(dc<hole.gr)return'green';
+  if(hole.island&&dc<hole.island)return'water';
   const P=hole.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<hole.fw/2)return'fairway';
   return inPlay(hole,x,y)?'rough':'oob';
 }
@@ -164,11 +243,12 @@ function bandPath(c,h,extra){
 function paintCourse(h){
   const mk=()=>{const c=document.createElement('canvas');c.width=W*ART;c.height=H*ART;const g=c.getContext('2d');g.scale(ART,ART);return[c,g]};
   const [cv,g]=mk();const prev=ctx;ctx=g;
+  const col=(THEMES[h.theme]||THEMES.classic).colors||{rough:'#3c7a33',oob:'#173318',stripe:'rgba(0,0,0,.18)'};
   // rough everywhere, mowing stripes
-  ctx.fillStyle='#3c7a33';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=col.rough;ctx.fillRect(0,0,W,H);
   ctx.fillStyle='rgba(255,255,255,.04)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
   // out-of-bounds layer: dark, with the playable band cut out of it (soft edge first, then the band)
-  const [oc,o]=mk();o.fillStyle='#173318';o.fillRect(0,0,W,H);o.fillStyle='rgba(0,0,0,.18)';for(let x=-H;x<W;x+=14){o.beginPath();o.moveTo(x,0);o.lineTo(x+H,H);o.lineTo(x+H+6,H);o.lineTo(x+6,0);o.fill()}
+  const [oc,o]=mk();o.fillStyle=col.oob;o.fillRect(0,0,W,H);o.fillStyle=col.stripe;for(let x=-H;x<W;x+=14){o.beginPath();o.moveTo(x,0);o.lineTo(x+H,H);o.lineTo(x+H+6,H);o.lineTo(x+6,0);o.fill()}
   o.globalCompositeOperation='destination-out';o.strokeStyle=o.fillStyle='rgba(0,0,0,.5)';bandPath(o,h,6);o.strokeStyle=o.fillStyle='#000';bandPath(o,h,0);
   ctx.drawImage(oc,0,0,W,H);
   const P=h.pts;ctx.lineCap=ctx.lineJoin='round';
@@ -176,17 +256,23 @@ function paintCourse(h){
   path();ctx.strokeStyle='#4f9a3e';ctx.lineWidth=h.fw+10*h.k;ctx.stroke();
   path();ctx.strokeStyle='#62b24c';ctx.lineWidth=h.fw;ctx.stroke();
   path();ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=h.fw*.45;ctx.stroke();
-  const c=h.cup;circle(c.x,c.y,h.gr+7*h.k,'#57a645');circle(c.x,c.y,h.gr,'#80cf60');circle(c.x,c.y,h.gr*.6,'rgba(255,255,255,.05)');
+  const c=h.cup;
+  // Island green: a ring of water around the green.
+  if(h.island){circle(c.x,c.y,h.island+6,'#3b7d33');circle(c.x,c.y,h.island,'#2f8fd2');circle(c.x,c.y,h.island-8,'#2884c6')}
+  circle(c.x,c.y,h.gr+7*h.k,'#57a645');circle(c.x,c.y,h.gr,'#80cf60');circle(c.x,c.y,h.gr*.6,'rgba(255,255,255,.05)');
   for(const s of h.sand){
     blobPath(s,1.12);ctx.fillStyle='#4a9439';ctx.fill();
     blobPath(s,1,0,2.5);ctx.fillStyle='#b59c62';ctx.fill();
     blobPath(s);ctx.fillStyle='#ead79f';ctx.fill();ctx.strokeStyle='#c8b077';ctx.lineWidth=2;ctx.stroke();
     blobPath(s,.55,-4,-3);ctx.fillStyle='rgba(255,255,255,.2)';ctx.fill()}
-  const w=h.water;
-  blobPath(w,1.07);ctx.fillStyle='#3b7d33';ctx.fill();
-  blobPath(w);ctx.fillStyle='#2f8fd2';ctx.fill();
-  blobPath(w,.72,3,4);ctx.fillStyle='#1b6fae';ctx.fill();
-  blobPath(w,.3,-14,-10);ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill();
+  for(const w of h.waters){
+    blobPath(w,1.07);ctx.fillStyle='#3b7d33';ctx.fill();
+    blobPath(w);ctx.fillStyle='#2f8fd2';ctx.fill();
+    blobPath(w,.72,3,4);ctx.fillStyle='#1b6fae';ctx.fill();
+    blobPath(w,.3,-14,-10);ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill()}
+  // Streams: a muddy bank, the water, a glint down the middle.
+  for(const st of h.streams){const line=(w,c)=>{ctx.beginPath();st.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap=ctx.lineJoin='round';ctx.stroke()};
+    line(st.w+8,'#3b6e2f');line(st.w,'#2f8fd2');line(st.w*.3,'rgba(255,255,255,.22)')}
   const t=h.tee,tk=h.k;ctx.fillStyle='#74c25a';ctx.fillRect(t.x-26*tk,t.y-20*tk,52*tk,40*tk);circle(t.x-8*tk,t.y-14*tk,4,'#fff');circle(t.x-8*tk,t.y+14*tk,4,'#fff');
   circle(c.x,c.y,7,'#0b0b0b');
   ctx=prev;return cv;
@@ -201,6 +287,7 @@ function drawTree(t){
   circle(t.x,t.y,t.r*.6,t.dark?'#245a28':'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
 }
 function drawWind(){
+  if(build)return;
   const w=hole.wind,x=48,y=48,calm=!T.wind||w.mph<2;
   ctx.fillStyle='rgba(9,11,8,.72)';ctx.beginPath();ctx.roundRect(14,14,150,68,12);ctx.fill();
   ctx.save();ctx.translate(x,y);
@@ -231,6 +318,7 @@ function drawTrail(pts,alpha){if(pts.length<2)return;ctx.beginPath();pts.forEach
 function aimDir(p){return Math.atan2(hole.cup.y-p.ball.y,hole.cup.x-p.ball.x)+(p.aim||0)*Math.PI/180}
 function render(g){
   ctx=g;drawCourse();
+  if(build){drawBuild();drawWind();return}
   const turn=S.turn,aiming=S.phase==='turn',cur=players.get(turn);
   for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
   for(const t of hole.trees)drawTree(t);
@@ -249,6 +337,7 @@ function update(dt){
   // Four small physics steps per frame keeps fast balls from skipping over the cup.
   if(fly)for(let i=0;i<4&&fly;i++)step(dt/4);
   if(replay)replay.t+=dt*replay.speed;
+  if(build)buildTick();
 }
 
 /* ---------- replays ---------- */
@@ -360,14 +449,119 @@ function onInput(id,m){
   if(m.kind==='choose'){p.club=CLUB[m.v]?m.v:null;S.banner();S.push();return}
   if(m.kind==='swing')shoot(id,m);
 }
+// teeOff/newRound/resetRound return true when players are about to build the hole (the shell then waits).
+function teeOff(){build=null;order=shuffle([...players.keys()]);if(T.build){startBuild();return true}toTee();return false}
 function newRound(){
-  stopAll();
-  if(holeNo>=HOLES){card=makeCard();holeNo=1;for(const p of players.values()){p.total=0;p.card=[]}}else holeNo++;
-  hole=makeHole(card[holeNo-1]);
+  stopAll();build=null;
+  if(holeNo>=HOLES){card=makeCard();holeNo=1;order=shuffle([...players.keys()]);for(const p of players.values()){p.total=0;p.card=[]}}else holeNo++;
+  if(T.build){startBuild();return true}
+  hole=makeHole(randomCfg(card[holeNo-1]));
   for(const p of players.values()){p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}
+  return false;
 }
-function resetRound(){stopAll();for(const p of players.values()){if(p.holed&&p.card[holeNo-1]!=null){p.total-=p.card[holeNo-1];p.card[holeNo-1]=null}p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}}
-function regenerate(){stopAll();card=makeCard();holeNo=1;hole=makeHole(card[0]);toTee()}
+function resetRound(){if(build){startBuild();return true}stopAll();for(const p of players.values()){if(p.holed&&p.card[holeNo-1]!=null){p.total-=p.card[holeNo-1];p.card[holeNo-1]=null}p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}}
+function regenerate(){stopAll();build=null;card=makeCard();holeNo=1;hole=makeHole(randomCfg(card[0]));toTee()}
+
+/* ---------- players build each hole ---------- */
+// Before each hole every player gets a role (shuffled rotation, so everyone gets every role):
+// Length (par), Wind, Theme, or Hazard (+ where it goes). 20 s to pick; anything not picked is random.
+const BUILD_SECS=20,REVEAL_MS=4500;
+const WINDS={calm:{t:'Calm',s:'No wind',r:[0,0]},breezy:{t:'Breezy',s:'4–7 mph',r:[4,7]},strong:{t:'Strong',s:'9–13 mph',r:[9,13]},gale:{t:'Gale',s:'15–20 mph',r:[15,20]}};
+const HAZ={pond:{t:'Pond',s:'Water by the fairway'},stream:{t:'Stream',s:'A creek across the hole'},bunkers:{t:'Bunkers',s:'Three sand traps'},trees:{t:'Trees',s:'A clump of trees'}};
+const ROLES={
+  par:{label:'Length',title:'Pick the length',opts:()=>[{v:'3',t:'Par 3',s:'Short'},{v:'4',t:'Par 4',s:'Medium'},{v:'5',t:'Par 5',s:'Long'}]},
+  wind:{label:'Wind',title:'Pick the wind',opts:()=>Object.entries(WINDS).map(([v,w])=>({v,t:w.t,s:w.s}))},
+  theme:{label:'Theme',title:'Pick the theme',opts:()=>Object.entries(THEMES).map(([v,t])=>({v,t:t.n,s:t.d}))},
+  hazard:{label:'Hazard',title:'Add a hazard',opts:()=>Object.entries(HAZ).map(([v,z])=>({v,t:z.t,s:z.s}))}
+};
+const ZONE_OPTS=Object.entries(ZONES).map(([v,t])=>({v,t}));
+let build=null,order=[];
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+// Which roles each player gets this hole, by player count.
+function assignRoles(){
+  const here=[...players.keys()].filter(id=>!players.get(id).away);
+  order=order.filter(id=>here.includes(id));for(const id of shuffle(here))if(!order.includes(id))order.push(id);
+  const n=order.length,r=n?(holeNo-1)%n:0,rot=order.slice(r).concat(order.slice(0,r)),bigs=['par','wind','theme'];
+  let lists;
+  if(n===1)lists=[['par','theme','wind','hazard']];
+  else if(n===2){const b=(holeNo-1)%3;lists=[[bigs[b],'hazard'],[bigs[(b+1)%3],'hazard']]}
+  else if(n===3)lists=[['par'],[holeNo%2?'wind':'theme'],['hazard']];
+  else lists=[['par'],['wind'],['theme'],...Array(Math.min(n-3,5)).fill(['hazard'])];
+  const roles=new Map();rot.forEach((id,i)=>{const L=lists[i];if(L)roles.set(id,L.map(key=>({key,v:null,zone:null})))});
+  return roles;
+}
+const pending=list=>list.find(r=>r.v==null||(r.key==='hazard'&&r.zone==null));
+const allPicked=()=>[...build.roles.values()].every(l=>!pending(l));
+function startBuild(){
+  stopAll();
+  build={stage:'pick',until:Date.now()+BUILD_SECS*1000,roles:assignRoles()};
+  for(const p of players.values()){p.strokes=0;p.holed=false;p.club=null}
+  S.phase='setup';S.sfx('turn');S.push();
+}
+function onSetupInput(id,m){
+  if(!build||build.stage!=='pick'||!m||m.kind!=='choose'||m.v==null)return;
+  const list=build.roles.get(id),r=list&&pending(list);if(!r)return;
+  if(r.key==='hazard'&&r.v!=null){if(ZONES[m.v])r.zone=m.v}
+  else if(ROLES[r.key].opts().some(o=>o.v===m.v))r.v=m.v;
+  else return;
+  S.sfx('tap');if(allPicked())build.until=Math.min(build.until,Date.now()+800);S.push();
+}
+function pickTxt(r){
+  if(r.key==='par')return`Par ${r.v}`;
+  if(r.key==='wind')return`${WINDS[r.v].t} wind`;
+  if(r.key==='theme')return THEMES[r.v].n;
+  return`${HAZ[r.v].t} · ${ZONES[r.zone].toLowerCase()}`;
+}
+function buildTick(){
+  const now=Date.now();
+  if(build.stage==='pick'&&now>=build.until){
+    // Anyone who didn't pick in time gets a random choice.
+    for(const list of build.roles.values())for(const r of list){if(r.v==null)r.v=pick(ROLES[r.key].opts()).v;if(r.key==='hazard'&&r.zone==null)r.zone=pick(ZONE_OPTS).v}
+    // Roles nobody had this hole are rolled now, so the reveal can announce them as a surprise.
+    const have=new Set([...build.roles.values()].flat().map(r=>r.key));build.extra=[];
+    if(!have.has('par'))build.extra.push({key:'par',v:pick(['3','4','4','4','5'])});
+    if(!have.has('wind'))build.extra.push({key:'wind',v:pick(['calm','breezy','breezy','strong','gale'])});
+    if(!have.has('theme'))build.extra.push({key:'theme',v:pick(['classic','classic','forest','narrow','island','links'])});
+    build.stage='reveal';build.until=now+REVEAL_MS;S.sfx('jingle');S.push();
+  }else if(build.stage==='reveal'&&now>=build.until)finishBuild();
+}
+function finishBuild(){
+  const cfg={par:null,theme:null,wind:null,hazards:[],picks:[]};
+  for(const [id,list] of [...build.roles,['',build.extra||[]]]){const p=players.get(id);for(const r of list){
+    if(r.key==='par')cfg.par=+r.v;
+    else if(r.key==='theme')cfg.theme=r.v;
+    else if(r.key==='wind'){const w=WINDS[r.v];cfg.wind={mph:Math.round(rnd(w.r[0],w.r[1])),a:rnd(0,Math.PI*2)}}
+    else cfg.hazards.push({type:r.v,zone:r.zone});
+    cfg.picks.push({name:p?p.name:'',txt:pickTxt(r)})}}
+  cfg.par=cfg.par||4;cfg.theme=cfg.theme||'classic';cfg.wind=cfg.wind||randomWind();
+  card[holeNo-1]=cfg.par;hole=makeHole(cfg);build=null;
+  for(const p of players.values()){p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}
+  S.phase='busy';S.toast(`Par ${hole.par} · ${THEMES[hole.theme].n}`);S.nextTurn();
+}
+// Big screen while building: the old hole dimmed, a panel listing who's picking what, then the reveal.
+function drawBuild(){
+  ctx.fillStyle='rgba(8,10,7,.74)';ctx.fillRect(0,0,W,H);
+  const rows=[...build.roles];if(build.stage==='reveal'&&build.extra&&build.extra.length)rows.push(['',build.extra]);
+  const pw=640,ph=150+rows.length*46,px=(W-pw)/2,py=Math.max(16,(H-ph)/2);
+  ctx.fillStyle='rgba(14,17,13,.96)';ctx.strokeStyle='#30372d';ctx.lineWidth=2;ctx.beginPath();ctx.roundRect(px,py,pw,ph,18);ctx.fill();ctx.stroke();
+  const reveal=build.stage==='reveal',secs=Math.max(0,Math.ceil((build.until-Date.now())/1000));
+  ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='400 30px Bungee,sans-serif';ctx.fillText(reveal?`Hole ${holeNo}, built by you`:`Build hole ${holeNo}`,px+28,py+52);
+  ctx.font='700 16px Barlow,sans-serif';ctx.fillStyle='#a2ab9c';ctx.fillText(reveal?'Here’s what you made…':`Pick on your phones · ${secs}s`,px+28,py+80);
+  if(!reveal){const f=clamp((build.until-Date.now())/(BUILD_SECS*1000),0,1);ctx.fillStyle='#2a2f27';ctx.fillRect(px+28,py+96,pw-56,8);ctx.fillStyle='#ff4338';ctx.fillRect(px+28,py+96,(pw-56)*f,8)}
+  rows.forEach(([id,list],i)=>{
+    const p=id?players.get(id):{name:'🎲 Surprise',color:'#a2ab9c'},y=py+138+i*46;if(!p)return;
+    if(id)circle(px+38,y-6,8,p.color);
+    ctx.font='800 19px Barlow,sans-serif';ctx.fillStyle='#fff';ctx.textAlign='left';ctx.fillText(p.name,id?px+56:px+28,y);
+    if(reveal){
+      // The picks replace the role labels; shrink the text if a long combo wouldn't fit.
+      const txt=list.map(pickTxt).join('  ·  '),room=pw-200-28;let fs=19;
+      do{ctx.font=`800 ${fs}px Barlow,sans-serif`}while(ctx.measureText(txt).width>room&&--fs>11);
+      ctx.fillStyle='#ffd23f';ctx.fillText(txt,px+200,y);return}
+    ctx.font='700 16px Barlow,sans-serif';ctx.fillStyle='#a2ab9c';ctx.fillText(list.map(r=>ROLES[r.key].label).join(' + '),px+200,y);
+    ctx.textAlign='right';
+    {const done=!pending(list);ctx.font='800 16px Barlow,sans-serif';ctx.fillStyle=done?'#8fe36b':'#a2ab9c';ctx.fillText(done?'✓ locked in':'picking…',px+pw-28,y)}
+  });
+}
 
 /* ---------- what screens and phones show ---------- */
 // Score relative to par for the holes a player has finished.
@@ -390,6 +584,16 @@ function scores(){
 }
 // Status for one phone (id = null means a phone that isn't in the game yet).
 function phoneView(id){
+  if(S.phase==='setup'&&build){
+    if(build.stage==='reveal')return{t:'Here comes the hole…',s:'Watch the big screen.'};
+    const list=id&&build.roles.get(id),secs=Math.max(0,Math.ceil((build.until-Date.now())/1000));
+    if(!list)return{t:`Building hole ${holeNo}`,s:'The others are picking. Watch the big screen.'};
+    const r=pending(list);
+    if(!r)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
+    const step=list.length>1?` · pick ${list.indexOf(r)+1} of ${list.length}`:'';
+    if(r.key==='hazard'&&r.v!=null)return{t:`Build hole ${holeNo}`,s:`${secs}s left${step}`,a:true,chT:`Where does the ${HAZ[r.v].t.toLowerCase()} go?`,ch:ZONE_OPTS};
+    return{t:`Build hole ${holeNo}`,s:`${secs}s left${step}`,a:true,chT:ROLES[r.key].title,ch:ROLES[r.key].opts()};
+  }
   const ph=S.phase,mine=id&&players.get(id),cur=players.get(S.turn),myTurn=!!id&&S.turn===id&&ph==='turn';
   if(ph==='lobby')return{t:'You’re in!',s:'Waiting to tee off.'};
   if(ph==='done'){
@@ -411,16 +615,16 @@ function phoneView(id){
   return{t:replay?'Instant replay':cur?(cur.away?`Waiting for ${who} to come back`:`${who} is up`):'Hang tight',s:fly?'Ball in the air…':'Watch the big screen.'};
 }
 
-hole=makeHole(card[0]);  // first hole (built here, after all helpers exist)
+hole=makeHole(randomCfg(card[0]));  // first hole (built here, after all helpers exist)
 return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
   layout:'swipe',layoutOpts:()=>({full:T.full}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
   W,H,render,update,newPlayer,pickNext,onTurn,onInput,
-  teeOff:toTee,newRound,resetRound,regenerate,
-  round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>`Hole ${holeNo}/${HOLES} · Par ${hole.par}`,
+  teeOff,newRound,resetRound,regenerate,onSetupInput,
+  round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>build?`Hole ${holeNo}/${HOLES} · building…`:`Hole ${holeNo}/${HOLES} · Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`,
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
   banner,scores,phoneView,
-  _debug:{get hole(){return hole},surf,maxYds,clubAt,CLUBS,recommend}
+  _debug:{get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}
 };
 };

@@ -88,7 +88,8 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .stat.w b{color:#ffb35c}
 .chT{font-size:13px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:2px 0 8px}
 .chList{display:grid;gap:12px}
-.chList button{position:relative;min-height:72px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:22px;padding:0 16px 0 20px}
+.chList button{position:relative;min-height:64px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:22px;padding:0 16px 0 20px}
+.chList button small{font-size:15px;font-weight:700;color:#4a4f47;text-align:right}
 .chList button.rec{box-shadow:0 0 0 3px var(--turf)}
 .chList .recTag{position:absolute;top:-10px;left:14px;background:var(--turf);color:#08140a;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:99px;line-height:1.4}
 .sk{width:128px;height:46px;flex:none;overflow:visible}
