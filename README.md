@@ -11,7 +11,7 @@ Arcade golf for the whole room. One screen shows the course; everyone swings by 
 
 ## Run locally
 
-It's a single static file. Open `index.html` in a browser, or serve the folder:
+Static files, no build step. Open `index.html` in a browser, or serve the folder:
 
 ```
 python3 -m http.server 8000
@@ -22,4 +22,5 @@ Phones on the same Wi-Fi can't reach `localhost`, so test multiplayer from the d
 ## Tech
 
 - HTML canvas + plain JavaScript, no build step.
+- `js/party.js` is the party shell (rooms, lobby, turns, phone controller); `js/games/` holds each game; `js/net.js` is the connection layer.
 - Supabase Realtime for the phone-to-screen connection.

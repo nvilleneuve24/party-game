@@ -1,0 +1,42 @@
+/* Connection layer — the only file that talks to Supabase Realtime.
+   The rest of the game uses the small room interface returned by openRoom():
+   presence(patch), peers(), onPeers(fn), onConnection(fn), connected().
+   Free-tier lesson: presence track() is heavily rate-limited, so it is only called when
+   role/code/name change; everything frequent goes over broadcast event 'p' (≥150 ms apart,
+   plus a 4 s heartbeat). Don't move frequent updates back to presence. */
+window.Net=(()=>{
+const SB_URL='https://pgtethtszasghevmaboh.supabase.co',SB_KEY='sb_publishable_mLLzkUlO3yfaxeEcNU4QjQ_6uZ-wrR5';
+let sb=null;
+function init(){
+  try{sb=window.supabase.createClient(SB_URL,SB_KEY,{realtime:{params:{eventsPerSecond:20}}});return true}catch(e){return false}
+}
+async function openRoom(code){
+  const me=Math.random().toString(36).slice(2,12);
+  const ch=sb.channel('party-'+code.toLowerCase(),{config:{presence:{key:me},broadcast:{self:false}}});
+  let mine={},snap=[],conn=false,timer=null,dirty=false,last=0,tracked='';const hs=[],cs=[],latest={};
+  const rebuild=()=>{const st=ch.presenceState(),keys=new Set([...Object.keys(st),...Object.keys(latest)]),arr=[];
+    for(const k of keys){if(k===me)continue;const m={...((st[k]||[])[(st[k]||[]).length-1]||{})};delete m.presence_ref;
+      arr.push({peer:k,isMe:false,sameTab:false,presence:{...m,...(latest[k]||{})}})}
+    arr.unshift({peer:me,isMe:true,sameTab:true,presence:mine});snap=arr;hs.forEach(h=>{try{h({peers:snap})}catch(e){}})};
+  const flush=()=>{timer=null;if(!conn||!dirty)return;dirty=false;last=Date.now();
+    const id=JSON.stringify({role:mine.role||'',code:mine.code||'',name:mine.name||''});
+    if(id!==tracked){tracked=id;ch.track(JSON.parse(id)).catch(()=>{tracked=''})}
+    ch.send({type:'broadcast',event:'p',payload:{k:me,p:mine}}).catch(()=>{dirty=true})};
+  const schedule=()=>{dirty=true;if(timer)return;timer=setTimeout(flush,Math.max(0,150-(Date.now()-last)))};
+  const setConn=v=>{if(v===conn)return;conn=v;cs.forEach(h=>h(v));if(v){tracked='';schedule()}};
+  ch.on('broadcast',{event:'p'},({payload})=>{if(!payload||typeof payload.k!=='string'||payload.k===me||!payload.p||typeof payload.p!=='object')return;latest[payload.k]=payload.p;rebuild()});
+  ch.on('presence',{event:'sync'},rebuild);
+  ch.on('presence',{event:'join'},({key})=>{if(key!==me)schedule()});
+  ch.on('presence',{event:'leave'},({key})=>{delete latest[key];rebuild()});
+  await new Promise(res=>{let done=false;const fin=()=>{if(!done){done=true;res()}};setTimeout(fin,8000);
+    ch.subscribe(s=>{if(s==='SUBSCRIBED'){setConn(true);fin()}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'||s==='CLOSED'){setConn(false)}})});
+  setInterval(()=>{if(conn){dirty=true;flush()}},4000);
+  return{
+    presence(patch){for(const k in patch){if(patch[k]===null)delete mine[k];else mine[k]=patch[k]}mine={...mine};rebuild();schedule();return Promise.resolve()},
+    peers:()=>snap,connected:()=>conn,
+    onPeers(h){hs.push(h);setTimeout(rebuild,0);return()=>{}},
+    onConnection(h){cs.push(h);setTimeout(()=>h(conn),0);return()=>{}}
+  };
+}
+return{init,openRoom};
+})();

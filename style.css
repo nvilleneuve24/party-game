@@ -1,0 +1,74 @@
+/* VOICE: a loud bar-top arcade cabinet at a house party
+   IDEA: the golf cabinet; every phone in the room is its trackball
+   PICTURE: the hole itself, top-down, mowed turf, sand, water, red pin
+   COLOUR and TYPE: black cabinet, turf greens, sand, pond blue, pin red; Bungee + Barlow
+   LAYOUT: start card over the course; host = HUD strip + full course; phone = status + giant swipe pad */
+:root{color-scheme:dark;--bg:#0c0e0b;--panel:#161a15;--line:#30372d;--ink:#f4f6ef;--dim:#a2ab9c;--red:#ff4338;--turf:#5aa847}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+h1,h2,.big{font-family:Bungee,Impact,sans-serif;font-weight:400;line-height:1.05;margin:0}
+p{margin:0}
+button{font:800 17px Barlow,system-ui,sans-serif;min-height:48px;padding:0 20px;border-radius:12px;border:0;background:var(--ink);color:#111;cursor:pointer;touch-action:manipulation}
+button.alt{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}
+button.sm{min-height:40px;padding:0 14px;font-size:15px}
+button.go{background:var(--red);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+input{font:800 22px Barlow,sans-serif;min-height:52px;padding:0 14px;border-radius:12px;border:2px solid var(--line);background:#0c0e0b;color:var(--ink);width:100%;user-select:text;-webkit-user-select:text}
+#code{text-transform:uppercase;letter-spacing:.3em;text-align:center}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block}
+.card{background:rgba(14,17,13,.92);border:1px solid var(--line);border-radius:20px;padding:clamp(20px,4vw,36px);box-shadow:0 30px 80px rgba(0,0,0,.55);width:min(460px,100%)}
+.layer{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:20px}
+.layer.on{display:flex}
+#start h1{font-size:clamp(40px,9vw,60px);color:#fff}
+#start h1 span{color:var(--red)}
+.lede{color:var(--dim);margin:10px 0 22px}
+.stack{display:grid;gap:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.note{font-size:14px;color:var(--dim)}
+.err{color:#ffb3ad;font-size:14px;min-height:20px}
+/* host */
+#hud{position:fixed;left:0;right:0;top:0;display:none;gap:16px;align-items:center;padding:10px max(2vw,12px);background:#090b08;border-bottom:1px solid var(--line);flex-wrap:wrap;z-index:2}
+#hud.on{display:flex}
+.logo{font-family:Bungee,sans-serif;font-size:22px}.logo span{color:var(--red)}
+.hole{color:var(--dim);font-weight:700}
+#chips{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+.chip{display:flex;align-items:center;gap:7px;padding:5px 12px 5px 8px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-weight:700;white-space:nowrap}
+.chip.turn{border-color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
+.chip.done{opacity:.55}
+.dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff}
+.joincode{font-weight:700;color:var(--dim);white-space:nowrap}.joincode b{font-family:Bungee,sans-serif;color:#fff;font-size:22px;letter-spacing:.12em;font-weight:400}
+#banner{position:fixed;left:max(2vw,12px);bottom:max(2vh,12px);display:none;background:rgba(9,11,8,.88);border:1px solid var(--line);border-radius:14px;padding:12px 16px;z-index:2;max-width:min(520px,calc(100% - 24px))}
+#banner.on{display:block}
+#banner .big{font-size:22px}
+.meter{height:10px;border-radius:6px;background:#2a2f27;margin-top:8px;overflow:hidden;width:220px;max-width:100%}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8fe36b,#ffd23f 70%,var(--red));transition:width .3s}
+#lobbycode{font-size:clamp(54px,12vw,96px);letter-spacing:.12em;color:#fff;margin:6px 0 4px}
+#lobbylist{display:flex;gap:8px;flex-wrap:wrap;min-height:40px}
+#toast{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%) scale(.8);font-family:Bungee,sans-serif;font-size:clamp(34px,7vw,72px);color:#fff;text-shadow:0 4px 0 #000,0 0 30px rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:5;text-align:center;white-space:nowrap}
+#toast.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+#lpad{position:fixed;right:max(2vw,12px);bottom:max(2vh,12px);width:200px;height:260px;display:none;z-index:3}
+#lpad.on{display:block}
+#scores table{width:100%;border-collapse:collapse;margin:14px 0 18px;font-weight:700}
+#scores td,#scores th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+#scores td.n,#scores th.n{text-align:right;font-variant-numeric:tabular-nums}
+/* pad (shared) */
+.pad{position:relative;border-radius:22px;overflow:hidden;touch-action:none;background:repeating-linear-gradient(0deg,#4f9a3f 0 34px,#58a648 34px 68px);box-shadow:inset 0 0 0 3px rgba(255,255,255,.12)}
+.pad canvas{position:absolute;inset:0;width:100%;height:100%}
+.pad .hint{position:absolute;left:0;right:0;bottom:14px;text-align:center;font-weight:800;color:rgba(255,255,255,.85);text-shadow:0 1px 2px rgba(0,0,0,.5);pointer-events:none;padding:0 10px}
+.pad.off{filter:grayscale(.85) brightness(.6)}
+/* phone */
+#phone{position:fixed;inset:0;display:none;flex-direction:column;gap:12px;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom));background:var(--bg);z-index:4}
+#phone.on{display:flex}
+.ph-top{display:flex;justify-content:space-between;align-items:center;font-weight:700;color:var(--dim)}
+.ph-top .me{display:flex;gap:8px;align-items:center;color:var(--ink)}
+#pstatus{font-size:clamp(26px,8vw,36px)}
+#psub{color:var(--dim);font-weight:700;margin-top:4px}
+.aim{display:grid;grid-template-columns:64px 1fr 64px;gap:10px;align-items:center;text-align:center;font-weight:800}
+.aim button{font-size:24px;padding:0}
+#ppad{flex:1;min-height:220px}
+.layout{flex:1;display:flex;flex-direction:column;gap:12px;min-height:0}
+.layout[hidden]{display:none}
+#pfeed{text-align:center;color:var(--dim);font-weight:700;min-height:22px}
+@media (prefers-reduced-motion:reduce){#toast,.meter i{transition:none}}

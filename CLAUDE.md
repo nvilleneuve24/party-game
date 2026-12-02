@@ -6,15 +6,20 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 
 ## Current state
 
-- Everything is in one file: `index.html` (HTML + CSS + JS, no build step).
+- No build step; plain files loaded by `index.html` (layout only) + `style.css`:
+  - `js/net.js` — connection layer (Supabase). Exposes `Net.init()`, `Net.openRoom(code)`.
+  - `js/party.js` — party shell: start screen, rooms/codes, lobby, players & colours, turns, HUD/banner/toast/scoreboard, phone controller and control layouts (swipe pad).
+  - `js/games/golf.js` — golf module: course, drawing, physics, turn order, all golf wording. The header comment lists the module interface a new game must provide.
+- Phones are generic: host sends each phone its status text, whether its controls are on, and the layout name (`st.pv`, `st.dv`, `st.lay`); phones send gestures as presence `input` (+ `aim`).
+- Realtime channel is `party-<code>`.
 - Host mode: "Host on the big screen" → generates a room code, draws a random top-down golf hole on a canvas (fairway polyline, round green, blob-shaped water and bunkers), runs ball physics, turn order (farthest from the pin plays next), scoreboard. Temporary "Reset hole" / "New hole" buttons in the HUD for testing.
 - Phone mode: "Join with my phone" → code + name → status line, aim ◀ ▶ buttons, swipe pad. Swipe = pull down then flick up. Flick speed → power, swipe angle → direction offset, swipe bend → curve/spin.
 - Local test player: "Add a player on this screen" lets the host swing with mouse/trackpad.
-- Physics constants are near the top of the script (`SURF`, `G`, `clubFor()`); clubs auto-pick by distance (driver / iron / wedge / putter on the green).
+- Physics constants are near the top of `js/games/golf.js` (`SURF`, `G`, `clubFor()`); clubs auto-pick by distance (driver / iron / wedge / putter on the green).
 
 ## Realtime connection (important)
 
-- Uses Supabase Realtime, project **"Pocket Tee"** (ref `pgtethtszasghevmaboh`, free tier, us-east-1). URL and publishable key are in `index.html` (`SB_URL`, `SB_KEY`); the publishable key is safe to ship client-side.
+- Uses Supabase Realtime, project **"Pocket Tee"** (ref `pgtethtszasghevmaboh`, free tier, us-east-1). URL and publishable key are in `js/net.js` (`SB_URL`, `SB_KEY`); the publishable key is safe to ship client-side.
 - `openRoom(code)` is the only place that touches Supabase. The game code calls a small interface: `presence(patch)`, `peers()`, `onPeers(fn)`, `onConnection(fn)`, `connected()`. Keep it that way so the transport stays swappable.
 - **Free-tier limit lesson:** presence `track()` is heavily rate-limited (the host got kicked with `ClientPresenceRateLimitReached`). So `track()` is called only when role/code/name change; all frequent state (host game state, swings, aim) goes over **broadcast** event `p`, throttled to ≥150 ms, plus a 4 s heartbeat. Don't move frequent updates back to presence.
 - Free Supabase projects pause after ~1 week idle; restore from the dashboard if connections fail.
@@ -27,8 +32,8 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 
 ## Roadmap (from the shared build guide)
 
-1. **Project setup:** repo + GitHub Pages; split `index.html` into a party shell (rooms, lobby, players, turns, scores, game picker, reconnect), a golf module, and the connection layer. Golf must play exactly as before.
-2. **Refine golf:** tune swing feel, wind, 9-hole rounds with par, sounds, short replays; hide test buttons behind a host menu.
+1. **Project setup (done 2026-12-02):** repo + GitHub Pages; split `index.html` into a party shell (rooms, lobby, players, turns, scores, game picker, reconnect), a golf module, and the connection layer. Golf must play exactly as before.
+2. **Refine golf:** known issues from step 1 testing: penalties (water/OOB) skip the 10-stroke pick-up, so a ball can loop forever; ties in distance always go to whoever joined first; phone vibrates on every refresh while it's your turn. Then tune swing feel, wind, 9-hole rounds with par, sounds, short replays; hide test buttons behind a host menu.
 3. **Tanks (game 2):** side-view artillery, destructible terrain, health bars, wind per turn, turn timer. Phone uses a "slingshot" control (drag back: direction = angle, length = power). Lobby game picker.
 4. **Private beta:** real name/branding, game nights, fix reconnects/late joiners/phones sleeping.
 5. **Ship:** pricing model, package host as desktop app, scale realtime as needed.
