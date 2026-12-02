@@ -2,10 +2,12 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pocket Tee</title>
+<!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
+<meta name="app-v" content="7">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=7">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
@@ -112,7 +114,7 @@
     <div class="sel" hidden><span class="selSk"></span><b class="selTxt"></b><button class="alt sm chg">Change</button></div>
     <div class="dist" hidden>
       <div class="bar"><i class="pow"></i><b class="pin"><span>Pin</span></b></div>
-      <div class="ticks"><span>0%</span><span>50%</span><span>100% power</span></div>
+      <div class="ticks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
     </div>
     <div class="aim" hidden><button class="alt aimL" aria-label="Aim left">◀</button><div class="aimLbl">Aim: at the pin</div><button class="alt aimR" aria-label="Aim right">▶</button></div>
     <div class="pad off"><canvas></canvas><div class="demo" hidden><i></i></div><div class="hint"></div></div>
@@ -121,8 +123,8 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js"></script>
-<script src="js/sfx.js"></script>
-<script src="js/games/golf.js"></script>
-<script src="js/party.js"></script>
+<script src="js/net.js?v=7"></script>
+<script src="js/sfx.js?v=7"></script>
+<script src="js/games/golf.js?v=7"></script>
+<script src="js/party.js?v=7"></script>
 </body></html>

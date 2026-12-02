@@ -405,20 +405,24 @@ function startReplay(frames,color){
 function shoot(id,sw){
   const p=players.get(id);if(!p||!p.club)return;
   const c=clubAt(p.club,p.ball);
-  const pow=clamp(+sw.p||0,.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*T.acc;
-  const hv=c.vz?c.hv*pow:c.hv*Math.sqrt(pow);
+  const shaky=heckle&&heckle.card==='shaky';
+  const pow=clamp((+sw.p||0)*(shaky?rnd(.88,1.12):1),.03,1),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*T.acc+(shaky?rnd(.06,.13)*(Math.random()<.5?-1:1):0);
+  // Driver: a soft swing flies lower as well as shorter (a "bump": low, under the wind, then it runs).
+  // Carry still scales with power (speed × height), so the power → distance feel is unchanged.
+  const lo=c.id==='driver'?Math.pow(pow,.65):1,hv=c.vz?c.hv*pow/lo:c.hv*Math.sqrt(pow),vz=c.vz*lo;
   // Trees the ball starts under don't block it, so you can always punch out.
   const under=new Set(hole.trees.filter(t=>Math.hypot(t.x-p.ball.x,t.y-p.ball.y)<t.r+4));
-  fly={id,x:p.ball.x,y:p.ball.y,z:0,vx:Math.cos(a)*hv,vy:Math.sin(a)*hv,vz:c.vz,spin:clamp(+sw.c||0,-1,1)*T.curve,air:c.vz>0,
+  fly={id,x:p.ball.x,y:p.ball.y,z:0,vx:Math.cos(a)*hv,vy:Math.sin(a)*hv,vz,spin:clamp(+sw.c||0,-1,1)*T.curve,air:c.vz>0,wk:Math.sqrt(pow),  // soft shots get pushed around less by the wind (no lobs blowing backwards)
+    
     from:{...p.ball},fromLie:c.lie,fromDist:distTo(p.ball),trail:[],rec:[],recT:0,skip:under,tree:false};
-  p.strokes++;S.phase='busy';lastShot={pow,club:c.n,spin:fly.spin};S.sfx(c.vz?'whoosh':'tap');S.banner();S.push();
+  callsOpen=false;p.strokes++;S.phase='busy';lastShot={pow,club:c.n,spin:fly.spin};S.sfx(c.vz?'whoosh':'tap');S.banner();S.push();
 }
 function step(dt){
   const f=fly,sp=Math.hypot(f.vx,f.vy);
   f.recT+=dt;if(f.recT>=1/REC_HZ||!f.rec.length){f.recT=0;f.rec.push({x:f.x,y:f.y,z:f.z})}
   if(f.air){
     if(sp>1){const k=f.spin*190*dt/sp,vx=f.vx;f.vx-=f.vy*k;f.vy+=vx*k}
-    const w=windVec();f.vx+=w.x*dt;f.vy+=w.y*dt;
+    const w=windVec();f.vx+=w.x*dt*f.wk;f.vy+=w.y*dt*f.wk;
     f.x+=f.vx*dt;f.y+=f.vy*dt;f.z+=f.vz*dt;f.vz-=G*dt;
     // Flying into a canopy below the treetop. Clipping the outer branches or the top: the ball keeps going,
     // slowed and knocked a little off line. Hitting the thick middle: it drops nearly straight down under the tree.
@@ -450,14 +454,14 @@ function step(dt){
 }
 function scoreName(n){if(n===1)return'Hole in one!';const d=n-hole.par;return({'-3':'Albatross!','-2':'Eagle!','-1':'Birdie!','0':'Par','1':'Bogey','2':'Double bogey'})[d]||`+${d}`}
 const later=(fn,ms)=>{clearTimeout(pend);pend=setTimeout(()=>{pend=null;fn()},ms)};
-function finishShot(msg,delay=1300){fly=null;S.phase='busy';S.toast(msg);S.push();later(S.nextTurn,delay)}
+function finishShot(msg,delay=1300,res){const sub=judgeCalls(res);fly=null;S.phase='busy';S.toast(msg,sub);S.push();later(S.nextTurn,delay+(sub?500:0))}
 // Strokes reaching the limit end the hole for that player ("picked up") — penalties count too.
 function pickUp(p){p.strokes=Math.min(p.strokes,PICKUP);p.holed=true;p.total+=p.strokes;p.card[holeNo-1]=p.strokes}
 function penalty(s){
   const p=players.get(fly.id);let m=s==='water'?'Splash! +1':'Out of bounds! +1';
   S.sfx(s==='water'?'splash':'aww');
   if(p){p.strokes++;p.ball={...fly.from};if(p.strokes>=PICKUP){pickUp(p);m+=' · picked up'}}
-  finishShot(m);
+  finishShot(m,1300,'pen');
 }
 function holed(){
   const f=fly,p=players.get(f.id);let m='In!';
@@ -468,20 +472,20 @@ function holed(){
   // Worth a replay: holed from off the green, or a long putt.
   const worth=f.fromLie!=='green'||f.fromDist>95;
   if(worth&&p){
-    fly=null;S.phase='busy';S.toast(m);S.push();
+    const sub=judgeCalls('green');fly=null;S.phase='busy';S.toast(m,sub);S.push();
     later(()=>{const sec=startReplay(f.rec,p.color);later(()=>{replay=null;S.nextTurn()},sec*1000+700)},1300);
     return;
   }
-  finishShot(m);
+  finishShot(m,1300,'green');
 }
 function settle(){const p=players.get(fly.id);let m='';if(p){p.ball={x:fly.x,y:fly.y};
   if(p.strokes>=PICKUP){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':'';if(fly.tree){const t=fly.tree==='clip'?'Through the branches':'Into the tree';m=m?`${t} · ${m.toLowerCase()}`:t}}}
-  fly=null;S.phase='busy';if(m)S.toast(m);S.push();later(S.nextTurn,m?1100:600)}
+  const sub=judgeCalls(p?callKey(surf(p.ball.x,p.ball.y)):null);fly=null;S.phase='busy';if(m||sub)S.toast(m||'',sub);S.push();later(S.nextTurn,(m?1100:600)+(sub?600:0))}
 
 /* ---------- rounds and turns ---------- */
 const toTee=()=>{for(const p of players.values())p.ball={...hole.tee}};
 const stopAll=()=>{fly=null;replay=null;clearTimeout(pend);pend=null};
-function newPlayer(p){p.ball={...hole.tee};p.strokes=0;p.total=0;p.card=[];p.club=null;p.holed=S.phase==='done'}
+function newPlayer(p){p.ball={...hole.tee};p.strokes=0;p.total=0;p.card=[];p.club=null;p.holed=S.phase==='done';p.calls=0;p.cards=[];p.note=''}
 // Farthest from the pin plays next. Ties (e.g. everyone on the tee): fewer strokes this hole first,
 // then the best score on the previous hole ("honours"), then join order. Away players wait if anyone else can play.
 function pickNext(){
@@ -493,7 +497,52 @@ function pickNext(){
     return(a[1].strokes-b[1].strokes)||(prev(a[1])-prev(b[1]))});
   return pool[0][0];
 }
-function onTurn(id){const p=players.get(id);if(p){p.club=null;p.aim=0}}
+function onTurn(id){const p=players.get(id);if(p){p.club=null;p.aim=0}
+  endHeckle();calls=new Map();
+  // Others call the shot, except on putts (too easy) and when nobody else is here.
+  callsOpen=!!p&&surf(p.ball.x,p.ball.y)!=='green'&&[...players].some(([k,o])=>k!==id&&!o.away);
+}
+/* ---------- call the shot + heckle cards (for everyone waiting) ----------
+   While someone lines up a shot, everyone else calls where it will stop. Every 3 right calls earns a
+   heckle card (hold up to 2). Cards are played on someone else's turn, before they swing (one per shot):
+   Shaky hands (wobbly aim/power), Gust (+8 mph wind for that shot), Mole (nudges their ball now),
+   Extra hazard (used automatically at the next hole build: place a second hazard). */
+const CALLS={green:'Green',fairway:'Fairway',rough:'Rough',sand:'Sand',pen:'Splash / OB'};
+const CARDS={shaky:{t:'Shaky hands',s:'Their aim and power wobble'},gust:{t:'Gust',s:'+8 mph wind for their shot'},
+  mole:{t:'Mole',s:'Nudges their ball right now'},hazard:{t:'Extra hazard',s:'You place 2 hazards next hole'}};
+const CALLS_PER_CARD=3,MAX_CARDS=2;
+let calls=new Map(),callsOpen=false,heckle=null;
+const setNote=(p,m)=>{p.note=m;p.noteAt=Date.now()},noteOf=p=>p&&p.note&&Date.now()-p.noteAt<9000?p.note:'';
+const callKey=s=>s==='water'||s==='oob'?'pen':CALLS[s]?s:'rough';
+function judgeCalls(res){
+  if(!calls.size||!res){calls=new Map();return''}
+  const right=[];
+  for(const [id,v] of calls){const p=players.get(id);if(!p)continue;
+    if(v!==res){setNote(p,`You called ${CALLS[v]}. It was ${CALLS[res]}.`);continue}
+    p.calls++;right.push(p.name);const left=CALLS_PER_CARD-p.calls%CALLS_PER_CARD;
+    if(p.calls%CALLS_PER_CARD===0&&p.cards.length<MAX_CARDS){const pool=Object.keys(CARDS).filter(k=>k!=='hazard'||T.build);
+      const c=pick(pool);p.cards.push(c);setNote(p,`Called it! You earned a heckle card: ${CARDS[c].t}`)}
+    else setNote(p,`Called it! ${p.calls%CALLS_PER_CARD===0?'Your hand is full of cards.':`${left} more for a heckle card.`}`)}
+  calls=new Map();
+  return right.length?`🎯 Called it: ${right.join(', ')}`:'';
+}
+function endHeckle(){if(heckle&&heckle.wind&&heckle.hole===hole)hole.wind=heckle.wind;heckle=null}
+function playCard(id,card){
+  const p=players.get(id),t=players.get(S.turn);if(!p||!t||id===S.turn||S.phase!=='turn'||heckle||fly)return;
+  const i=p.cards.indexOf(card);if(i<0||card==='hazard')return;p.cards.splice(i,1);
+  heckle={by:id,card,hole};
+  if(card==='gust'){const w=hole.wind;heckle.wind=w;hole.wind={mph:Math.min(25,w.mph+8),a:w.mph<2?rnd(0,6.28):w.a}}
+  if(card==='mole'){const b=t.ball;for(let k=0;k<60;k++){const a=rnd(0,6.28),d=rnd(25,45)*hole.k,x=b.x+Math.cos(a)*d,y=b.y+Math.sin(a)*d,s=surf(x,y);
+      if(s!=='water'&&s!=='oob'&&Math.hypot(x-hole.cup.x,y-hole.cup.y)>12){t.ball={x,y};break}}}
+  setNote(t,`${p.name} played ${CARDS[card].t} on you!`);
+  S.sfx(card==='gust'?'whoosh':card==='mole'?'thud':'aww');S.toast(`${CARDS[card].t}!`,`${p.name} heckles ${t.name}`);S.banner();S.push();
+}
+// Input from someone who isn't up: calls and heckle cards.
+function onSideInput(id,m){
+  if(!m||id===S.turn||!players.has(id))return;
+  if(m.kind==='call'&&callsOpen&&CALLS[m.v]){calls.set(id,m.v);S.push()}
+  if(m.kind==='card')playCard(id,m.v);
+}
 function onInput(id,m){
   const p=players.get(id);if(!p||!m)return;
   if(m.kind==='choose'){p.club=CLUB[m.v]?m.v:null;S.banner();S.push();return}
@@ -541,10 +590,15 @@ function startBuild(){
   stopAll();
   const here=[...players.keys()].filter(id=>!players.get(id).away);
   build={stage:'shape',until:Date.now()+SHAPE_SECS*1000,roles:assignShape(here),place:new Map(here.map(id=>[id,{type:null,x:null,y:null,locked:false,err:''}]))};
+  // Extra hazard cards are used here: that player places a bonus hazard (key "<id>+").
+  for(const id of here){const p=players.get(id),i=p.cards?p.cards.indexOf('hazard'):-1;if(i>=0){p.cards.splice(i,1);build.place.set(id+'+',{type:null,x:null,y:null,locked:false,err:'',bonus:true})}}
   for(const p of players.values()){p.strokes=0;p.holed=false;p.club=null}
   S.phase='setup';S.sfx('turn');S.push();
 }
 // Is (x,y) an OK spot for this hazard? Returns '' or the reason it isn't.
+const owner=k=>players.get(String(k).replace(/\+$/,''));
+// Which of a player's placements they're working on: their own, then their bonus one.
+function myPlaceKey(id){for(const k of [id,id+'+']){const e=build.place.get(k);if(e&&!e.locked)return k}return null}
 function placeErr(type,x,y){
   const h=hole;
   if(!(x>=0&&y>=0&&x<=W&&y<=H)||!inPlay(h,x,y))return'Put it on the course, not out of bounds.';
@@ -580,7 +634,7 @@ function touches(A,B,gap=8){
 function overlapErr(id,sh){
   if(hole.waters.some(w=>touches(sh,{b:w}))||hole.streams.some(st=>touches(sh,{st})))return'That’s on top of the water. Move it over a bit.';
   for(const [oid,o] of build.place){if(oid===id||!o.shape)continue;
-    if(touches(sh,o.shape)){const p=players.get(oid);return`Too close to ${p?p.name+'’s':'another'} ${HAZ[o.type].t.toLowerCase()}. Move it over a bit.`}}
+    if(touches(sh,o.shape)){const p=owner(oid);if(owner(id)===p)return'Too close to your other hazard. Move it over a bit.';return`Too close to ${p?p.name+'’s':'another'} ${HAZ[o.type].t.toLowerCase()}. Move it over a bit.`}}
   return'';
 }
 function onSetupInput(id,m){
@@ -591,9 +645,10 @@ function onSetupInput(id,m){
     r.v=m.v;S.sfx('tap');if([...build.roles.values()].every(l=>!pending(l)))build.until=Math.min(build.until,Date.now()+600);S.push();return;
   }
   if(build.stage!=='place')return;
-  let pl=build.place.get(id);
   // Someone who was away when building started (phone asleep, reconnecting) still gets to place one.
-  if(!pl&&players.has(id)){pl={type:null,x:null,y:null,locked:false,err:''};build.place.set(id,pl)}
+  if(!build.place.has(id)&&players.has(id))build.place.set(id,{type:null,x:null,y:null,locked:false,err:''});
+  // Their bonus hazard (extra hazard card) comes after their first one is locked in.
+  const key=myPlaceKey(id),pl=key&&build.place.get(key);id=key;
   if(!pl||pl.locked)return;
   if(m.kind==='choose'){
     if(m.v==='back'){pl.type=null;pl.x=pl.y=null;pl.shape=null;pl.err=''}
@@ -655,7 +710,7 @@ function realizeHazards(){
   h.art=null;
 }
 function finishBuild(){
-  build=null;
+  build=null;endHeckle();
   for(const p of players.values()){p.ball={...hole.tee};p.strokes=0;p.holed=false;p.club=null}
   S.phase='busy';S.toast(`Par ${hole.par} · ${THEMES[hole.theme].n}`);S.nextTurn();
 }
@@ -681,7 +736,7 @@ function mapOps(){
       if(sh.b)ops.push({k:'poly',pts:poly(sh.b),c:sh.type==='pond'?'#2f8fd2':'#ead79f'});
       else if(sh.st)ops.push({k:'line',pts:line(sh.st.pts),w:R(sh.st.w),c:'#2f8fd2'});
       else ops.push({k:'circle',x:R(sh.x),y:R(sh.y),r:R(sh.r),c:'#2f7d34'})}
-    for(const [id,pl] of build.place){const p=players.get(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
+    for(const [id,pl] of build.place){const p=owner(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
   }
   return{w:W,h:H,ops};
 }
@@ -708,18 +763,18 @@ function drawBuild(){
   if(st==='show'){panel(`Hole ${holeNo}: ${shape}`,'Next: everyone places a hazard!',[],true);return}
   if(st==='place'){
     // Live previews of everyone's hazards on the real hole.
-    for(const [id,pl] of build.place){const p=players.get(id);if(!p||pl.x==null)continue;
+    for(const [id,pl] of build.place){const p=owner(id);if(!p||pl.x==null)continue;
       const sh=pl.shape;ctx.globalAlpha=.75;
       if(sh&&sh.b){blobPath(sh.b);ctx.fillStyle=sh.type==='pond'?'#2f8fd2':'#ead79f';ctx.fill()}
       else if(sh&&sh.st){ctx.beginPath();sh.st.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.strokeStyle='#2f8fd2';ctx.lineWidth=sh.st.w;ctx.lineCap=ctx.lineJoin='round';ctx.stroke()}
       else if(sh){drawTree({x:sh.x,y:sh.y,r:sh.r,s:0,dark:false})}
       ctx.globalAlpha=1;ctx.strokeStyle=p.color;ctx.lineWidth=4;ctx.beginPath();ctx.arc(pl.x,pl.y,16,0,7);ctx.stroke();
       ctx.font='800 14px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(p.name,pl.x,pl.y-24);ctx.fillStyle='#fff';ctx.fillText(p.name,pl.x,pl.y-24)}
-    const names=[...build.place].map(([id,pl])=>{const p=players.get(id);return p?`${p.name}${pl.locked?' ✓':''}`:''}).filter(Boolean).join('   ');
+    const names=[...build.place].map(([id,pl])=>{const p=owner(id);return p?`${p.name}${pl.bonus?' (bonus)':''}${pl.locked?' ✓':''}`:''}).filter(Boolean).join('   ');
     panel(`Place your hazards · ${secsLeft()}s`,names,[],true);timerBar(true);return;
   }
   // reveal: the finished hole underneath, a summary on top
-  const rows=[...build.place].map(([id,pl])=>{const p=players.get(id),sh=(build.roles.get(id)||[]).map(pickTxt);return{n:p?p.name:'',c:p&&p.color,v:[...sh,pl.type?HAZ[pl.type].t:''].filter(Boolean).join('  ·  '),col:'#ffd23f',big:true}});
+  const rows=[...build.place].map(([id,pl])=>{const p=owner(id),sh=(build.roles.get(id)||[]).map(pickTxt);return{n:p?p.name+(pl.bonus?' 🃏':''):'',c:p&&p.color,v:[...sh,pl.type?HAZ[pl.type].t:''].filter(Boolean).join('  ·  '),col:'#ffd23f',big:true}});
   panel(`Hole ${holeNo}`,shape,rows,false);
 }
 
@@ -751,7 +806,7 @@ function scores(){
   if(final&&rows.length){const best=rows[0].total,win=rows.filter(p=>p.total===best).map(p=>p.name);
     sub=win.length>1?`Tie: ${win.join(' & ')} at ${best}`:`${win[0]} wins with ${best} (${toPar(rows[0])})`;if(rows.length===1)sub=`You shot ${best} (${toPar(rows[0])})`}
   return{title:final?'Final scores':`Hole ${holeNo} complete`,sub,next:final?'Play another round':'Next hole',
-    cols:['Hole','Total','To par'],rows:rows.map(p=>({name:p.name,color:p.color,vals:[p.holed?p.strokes:'–',p.total,toPar(p)]}))};
+    cols:['Hole','Total','To par','🎯'],rows:rows.map(p=>({name:p.name,color:p.color,vals:[p.holed?p.strokes:'–',p.total,toPar(p),p.calls||0]}))};
 }
 // Status for one phone (id = null means a phone that isn't in the game yet).
 function phoneView(id){
@@ -766,8 +821,9 @@ function phoneView(id){
     }
     if(st==='show')return{t:'Here’s the hole…',s:'Look at the big screen. Next: place a hazard!'};
     if(st==='reveal')return{t:'Here comes the hole…',s:'Watch the big screen.'};
-    const pl=id&&(build.place.get(id)||(players.has(id)?{type:null,x:null}:null));
-    if(!pl)return{t:`Building hole ${holeNo}`,s:'Watch the big screen.'};
+    const pk=id&&myPlaceKey(id),pl=id&&(pk?build.place.get(pk):players.has(id)&&!build.place.has(id)?{type:null,x:null}:null);
+    if(!pl)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
+    if(pl.bonus&&!pl.type)return{t:'Bonus hazard!',s:`Your extra hazard card · ${secs}s left`,a:true,chT:'Pick your bonus hazard',ch:HAZ_OPTS()};
     if(pl.locked)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
     if(!pl.type)return{t:'Add a hazard',s:`${secs}s left`,a:true,chT:'Pick your hazard',ch:HAZ_OPTS()};
     // map: tap to place (tap again to move), then lock it in
@@ -785,15 +841,27 @@ function phoneView(id){
     // Distance, lie and wind live on the big screen now; the phone keeps room for the swing pad.
     // inst: picking a club switches the phone straight away (it confirms with the host in the background).
     const b=mine.ball,rec=recommend(b);
-    const v={t:'Your shot',s:`Stroke ${mine.strokes+1} · Par ${hole.par} · details on the big screen`,a:true,inst:true,
+    const hk=heckle&&noteOf(mine)?noteOf(mine)+' · ':'';
+    const v={t:'Your shot',s:`${hk}Stroke ${mine.strokes+1} · Par ${hole.par} · details on the big screen`,warn:!!hk,a:true,inst:true,
       chT:'Pick a club',ch:CLUBS.map(c=>({v:c.id,t:c.n,sk:SKETCH[c.id],rec:c.id===rec}))};
     if(!mine.club)return{...v,sel:null};
     return{...v,sel:mine.club,selTxt:CLUB[mine.club].n,selSk:SKETCH[mine.club]};
   }
-  if(mine&&mine.holed&&!replay)return{t:'You’re in the hole',s:`${mine.strokes} strokes · waiting for the others`};
-  if(mine&&cur===mine&&(fly||ph==='busy'))return{t:replay?'Instant replay':'Nice swing!',s:fly?'Ball in the air…':'Watch the big screen.'};
   const who=cur?cur.name:'';
-  return{t:replay?'Instant replay':cur?(cur.away?`Waiting for ${who} to come back`:`${who} is up`):'Hang tight',s:fly?'Ball in the air…':'Watch the big screen.'};
+  const base={t:replay?'Instant replay':cur?(cur.away?`Waiting for ${who} to come back`:`${who} is up`):'Hang tight',s:fly?'Ball in the air…':noteOf(mine)||'Watch the big screen.'};
+  // While someone else lines up: call the shot, and play a heckle card if you have one.
+  if(mine&&cur&&cur!==mine&&ph==='turn'&&!cur.away){
+    const ch=[];const myCall=calls.get(id);
+    if(callsOpen)for(const [v,t] of Object.entries(CALLS))ch.push({v,t,k:'call',on:myCall===v});
+    if(!heckle)for(const c of new Set(mine.cards||[]))if(c!=='hazard')ch.push({v:c,t:`🃏 ${CARDS[c].t}`,s:`Play it on ${who}: ${CARDS[c].s.toLowerCase()}`,k:'card',card:true});
+    const myCards=(mine.cards||[]).length,prog=`${mine.calls%CALLS_PER_CARD}/${CALLS_PER_CARD} to a card`;
+    const s=[noteOf(mine),heckle?`${(players.get(heckle.by)||{}).name} played ${CARDS[heckle.card].t}`:'',callsOpen?(myCall?`You called ${CALLS[myCall]} · ${prog}`:`Where will it stop? · ${prog}`):''].filter(Boolean).join(' · ');
+    if(ch.length)return{...base,s,side:true,chT:callsOpen?'Call the shot':'Heckle',ch,cards:myCards};
+    return{...base,s:s||base.s};
+  }
+  if(mine&&mine.holed&&!replay)return{t:'You’re in the hole',s:noteOf(mine)||`${mine.strokes} strokes · waiting for the others`};
+  if(mine&&cur===mine&&(fly||ph==='busy'))return{t:replay?'Instant replay':'Nice swing!',s:fly?'Ball in the air…':'Watch the big screen.'};
+  return base;
 }
 
 hole=makeHole(randomCfg(card[0]));  // first hole (built here, after all helpers exist)
@@ -801,11 +869,11 @@ return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
   layout:'swipe',layoutOpts:()=>({pull:T.pull,acc:T.acc}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
-  W,H,render,update,newPlayer,pickNext,onTurn,onInput,
+  W,H,render,update,newPlayer,pickNext,onTurn,onInput,onSideInput,
   teeOff,newRound,resetRound,regenerate,onSetupInput,sharedMap:mapOps,
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>build?`Hole ${holeNo}/${HOLES} · building…`:`Hole ${holeNo}/${HOLES} · Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`,
   barInfo:()=>({t:`Hole ${holeNo}`,s:build?'Building…':`Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`}),
-  chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
+  chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}${(p.cards||[]).length?' '+'🃏'.repeat(p.cards.length):''}`,done:p.holed}),
   banner,focus,scores,phoneView,
   _debug:{get build(){return build},get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}
 };

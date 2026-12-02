@@ -160,3 +160,15 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 #pmenu .card{max-height:calc(100% - 20px);overflow:auto}
 @media (prefers-reduced-motion:reduce){#toast,.meter i{transition:none}.demo i{animation-duration:6s}}
 #pscores{background:rgba(0,0,0,.65)}
+/* waiting players: call the shot (2 columns) + heckle cards (full width, gold) */
+.chList.side{grid-template-columns:1fr 1fr;gap:10px}
+.chList.side button{min-height:54px;font-size:18px;padding:0 12px;justify-content:center;text-align:center}
+.chList.side button.picked{background:var(--turf);color:#08140a;box-shadow:0 0 0 3px #fff}
+.chList.side button.card{grid-column:1/-1;background:#ffd23f;color:#1a1400;justify-content:space-between;text-align:left}
+.chList.side button.card small{color:#4a3d00}
+#toast small{display:block;font:800 clamp(18px,2.4vw,30px) Barlow,sans-serif;margin-top:8px;letter-spacing:0}
+/* phone scores: keep clear of the card edges; between holes the list scrolls in the pad's space */
+.pscore td:first-child,.pscore th:first-child{padding-left:8px}
+.pscore td:last-child,.pscore th:last-child{padding-right:10px}
+.pscore td:first-child .row span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pScoreInline{flex:0 1 auto;min-height:0;overflow:auto;padding:14px 16px;width:100%}

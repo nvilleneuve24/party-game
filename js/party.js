@@ -64,6 +64,7 @@ function nextTurn(){
 function handleInput(id,m){
   if(phase==='setup'){if(game.onSetupInput)game.onSetupInput(id,m);return}
   if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}
+  else if(game.onSideInput){game.onSideInput(id,m);chips()}   // players who aren't up (e.g. calling the shot)
 }
 // The game's round functions return true when it starts a setup phase; it calls nextTurn() itself when that's done.
 function teeOff(){if(!$('#lobby').classList.contains('on')||!players.size)return;$('#lobby').classList.remove('on');turn=null;if(game.teeOff())afterSetupStart();else nextTurn()}
@@ -116,7 +117,8 @@ function updateBanner(){
     d.append(l,v);box.appendChild(d)}
   if(el.offsetHeight!==h0)resize();
 }
-let tt;function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),1100)}
+let tt;function toast(m,sub){const e=$('#toast');e.textContent=m||'';if(sub){const s=document.createElement('small');s.textContent=sub;e.append(s)}
+  e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),sub?1900:1100)}
 function showScores(){
   const s=game.scores();
   $('#scoreTitle').textContent=s.title;$('#scoreSub').textContent=s.sub||'';$('#bNext').textContent=s.next||'Next';
@@ -144,12 +146,18 @@ function push(){
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
-    pv,dv:decorate(game.phoneView(null),null,lead),sc:phoneScores(),map:game.sharedMap?game.sharedMap():null,
+    pv,dv:decorate(game.phoneView(null),null,lead),sc:phoneScores(),v:APP_V,map:game.sharedMap?game.sharedMap():null,
     menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 // The scoreboard for phones (names/colours/numbers only, kept small).
 function phoneScores(){if(phase==='lobby'||!game.scores)return null;const s=game.scores();
   return{cols:s.cols,rows:s.rows.map(r=>({n:r.name,c:r.color,v:r.vals}))}}
+// If the big screen runs a newer copy of the game than this phone (browser cache), the phone reloads itself
+// (at most twice in 2 minutes, so a stubborn cache can't loop).
+const APP_V=document.querySelector('meta[name=app-v]').content;
+function checkVersion(v){if(!v||v===APP_V||mode!=='phone')return;
+  const k='party-reload',r=JSON.parse(sessionStorage.getItem(k)||'[]').filter(t=>Date.now()-t<120000);
+  if(r.length>=2)return;r.push(Date.now());sessionStorage.setItem(k,JSON.stringify(r));location.reload()}
 async function startHost(){
   mode='host';keepAwake();$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();updateBanner();resize();
   const L='BCDFGHJKLMNPQRSTVWXZ';code=Array.from({length:4},()=>L[Math.floor(Math.random()*L.length)]).join('');
@@ -361,7 +369,8 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
     const was=active;active=!!v.a;
     if(active&&!was){trace=null;live=null;q('.feed').textContent='';q('.pow').style.width='0%';setAim(0);
       if(phone){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}}
-    const choosing=active&&v.ch&&!v.sel,ready=active&&!!v.sel;
+    // side: choices for a player who isn't up (call the shot, heckle cards); no pad, no buzz.
+    const choosing=(active||v.side)&&v.ch&&!v.sel,ready=active&&!!v.sel;
     // Stat tiles (to pin / lie / wind) on your turn.
     const stats=q('.stats'),sk=JSON.stringify(active&&v.stats||null);stats.hidden=!(active&&Array.isArray(v.stats));
     if(sk!==stKey){stKey=sk;stats.innerHTML='';for(const t of (active&&v.stats)||[]){const d=document.createElement('div');d.className='stat'+(t.w?' w':'');
@@ -369,11 +378,13 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
     mb.hidden=!(active&&v.map&&shared);drawMap();
     const ch=q('.choices');ch.hidden=!choosing;
     if(choosing){const key=JSON.stringify(v.ch)+v.chT;if(key!==chKey){chKey=key;q('.chT').textContent=v.chT||'';const list=q('.chList');list.innerHTML='';
-      for(const c of v.ch){const b=document.createElement('button');if(c.rec)b.className='rec';
+      if(v.side)list.classList.add('side');else list.classList.remove('side');
+      for(const c of v.ch){const b=document.createElement('button');if(c.rec)b.className='rec';if(c.on)b.classList.add('picked');if(c.card)b.classList.add('card');
         const t=document.createElement('span');t.textContent=c.t;b.append(t);
         if(c.sk)b.append(sketch(c.sk));else if(c.s){const sm=document.createElement('small');sm.textContent=c.s;b.append(sm)}
         if(c.rec){const r=document.createElement('span');r.className='recTag';r.textContent='Recommended';b.append(r)}
         b.onclick=()=>{
+          if(c.k){b.classList.add('picked');send({input:{id:uid(),kind:c.k,v:c.v}});return}   // calls/cards: host's next update confirms
           if(view.inst){pendSel=c.v;pendInfo=c;pendT=Date.now()+4000;send({input:{id:uid(),kind:'choose',v:c.v}});update(view,opts);return}
           // Other picks: light the tapped button and lock the list until the next question arrives.
           list.querySelectorAll('button').forEach(x=>x.disabled=true);b.classList.add('picked');
@@ -424,6 +435,7 @@ function phoneRender(){
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
     pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pScoreBtn').hidden=true;$('#pScoreInline').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
   if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
+  checkVersion(st.v);
   const mine=(st.pl||[]).find(x=>x.id===pid);
   const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
@@ -438,6 +450,7 @@ function phoneRender(){
   // Scores: shown right on the phone between holes, and behind the Scores button the rest of the time.
   const sc=st.sc,me=mine?mine.n:'';$('#pScoreBtn').hidden=!sc;
   const inl=$('#pScoreInline');inl.hidden=!(sc&&st.ph==='done');if(!inl.hidden)fillScores(inl,sc,me);
+  if(!inl.hidden)document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=true});   // scores take the pad's space
   if(psOpen){if(sc)fillScores($('#pScoreSheet'),sc,me);else setPScores(false)}
   if(!lead&&pmenuOpen)setPMenu(false);
   if(lead&&pmenuOpen)fillPMenu(st.menu);
