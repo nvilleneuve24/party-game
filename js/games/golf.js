@@ -73,7 +73,8 @@ const THEMES={
   forest:{n:'Forest',d:'Trees crowd the fairway',fw:1,rough:.8,trees:2,forest:true},
   narrow:{n:'Narrow',d:'A thin strip of fairway',fw:.66,rough:.6,trees:.7,forest:true},
   island:{n:'Island green',d:'Water all around the green',fw:1,rough:1,trees:.7,forest:true,island:true},
-  links:{n:'Links',d:'Seaside: no trees, pot bunkers',fw:1.1,rough:1.15,trees:0,forest:false,pots:true,colors:{rough:'#7f9c45',oob:'#5a6a2c',stripe:'rgba(0,0,0,.14)'}}
+  links:{n:'Links',d:'Seaside: no trees, pot bunkers',fw:1.1,rough:1.15,trees:0,forest:false,pots:true,colors:{rough:'#7f9c45',oob:'#5a6a2c',stripe:'rgba(0,0,0,.14)'}},
+  isles:{n:'Islands',d:'Open water: hop from island to island',fw:1,rough:1,trees:0,forest:false,isles:true}
 };
 const ZONES={tee:'Off the tee',landing:'Landing zone',green:'By the green'};
 // Random setup used when players aren't building (or didn't pick in time).
@@ -92,6 +93,10 @@ function makeHole(cfg){
   // The green: an irregular blob around gc (its centre); the cup sits somewhere on it, not always in the middle.
   const gc={x:rnd(850,915),y:rnd(110,450)},gr=72*k;
   const green=blob(gc.x,gc.y,gr*rnd(1.15,1.38),gr*rnd(.82,.98),[.16,.12,.05]),gR=blobR(green);
+  // Keep the whole green, plus room around it, on screen (the screen edge counts as out of bounds).
+  {const m=th.isles?105*k+15:th.island?60*k+20:40*k+12,xs=green.pts.map(q=>q.x),ys=green.pts.map(q=>q.y);
+   const dx=Math.min(0,W-m-Math.max(...xs))+Math.max(0,m-Math.min(...xs)),dy=Math.min(0,H-m-Math.max(...ys))+Math.max(0,m-Math.min(...ys));
+   gc.x+=dx;gc.y+=dy;green.x+=dx;green.y+=dy;for(const q of green.pts){q.x+=dx;q.y+=dy}}
   let cup=gc;for(let i=0;i<40;i++){const a=rnd(0,6.28),d=rnd(0,gr*.55),q={x:gc.x+Math.cos(a)*d,y:gc.y+Math.sin(a)*d};
     if(inBlob(green,q.x,q.y)&&[0,1,2,3,4,5,6,7].every(j=>inBlob(green,q.x+Math.cos(j*.785)*16,q.y+Math.sin(j*.785)*16))){cup=q;break}}
   let tee,pts;
@@ -100,13 +105,25 @@ function makeHole(cfg){
   // Par 5 keeps a wider fairway and full-width rough than strict zooming would give, so long holes stay fair.
   const fw=110*(par===5?.82:1)*th.fw,rough=ROUGH*th.rough;
   const h={par,k,theme:cfg.theme||'classic',tee,cup,gc,green,gR,pts,L:pathLen(pts),waters:[],streams:[],sand:[],trees:[],fw,gr,rough,
-    island:th.island?gR+40*k:0,wind:cfg.wind||randomWind(),picks:cfg.picks||[],art:null};
+    island:th.island?gR+40*k:0,isles:null,wind:cfg.wind||randomWind(),picks:cfg.picks||[],art:null};
+  // Islands theme: open water everywhere; a tee island, landing islands spaced about one good shot apart,
+  // and a green island. Each island is rough with a fairway in its middle.
+  if(th.isles){
+    const sb=(b,s)=>({x:b.x,y:b.y,pts:b.pts.map(q=>({x:b.x+(q.x-b.x)*s,y:b.y+(q.y-b.y)*s}))});
+    const isle=(x,y,rx,ry,fw)=>{const o=blob(x,y,rx,ry,[.16,.1,.05]);return{o,f:fw?sb(o,.66):null}};
+    const ik=Math.max(k,.85);h.isles=[isle(tee.x,tee.y,80*ik,62*ik,true)];
+    const n=Math.max(par===3?0:1,Math.round(h.L/(320*k))-1);
+    // landing islands shrink with the gap between them so there's always water to carry
+    const gap=h.L/(n+1),lk=Math.min(ik,gap/250);
+    for(let i=1;i<=n;i++){const q=along(pts,h.L*i/(n+1)),j=rnd(-30,30);h.isles.push(isle(q.x+q.n.x*j,q.y+q.n.y*j,rnd(105,125)*lk,rnd(80,95)*lk,true))}
+    h.isles.push(isle(gc.x,gc.y,gR+52*k,gR+40*k,false));
+  }
   for(const hz of cfg.hazards||[])addHazard(h,hz.type,hz.zone);
   // Base bunkers: two by the green (pot bunkers on links), one beside the fairway on longer holes.
   const a0=rnd(0,6.28),gd=gR+20*k;
-  if(!h.island)for(let i=0;i<(th.pots?3:2);i++)placeBunker(h,()=>{const a=a0+i*rnd(1.6,2.6)+rnd(-.6,.6);return{x:gc.x+Math.cos(a)*gd,y:clamp(gc.y+Math.sin(a)*gd,30,530)}},th.pots?.7:1);
+  if(!h.island&&!th.isles)for(let i=0;i<(th.pots?3:2);i++)placeBunker(h,()=>{const a=a0+i*rnd(1.6,2.6)+rnd(-.6,.6);return{x:gc.x+Math.cos(a)*gd,y:clamp(gc.y+Math.sin(a)*gd,30,530)}},th.pots?.7:1);
   const side=(lo,hi)=>()=>{const q=along(pts,h.L*rnd(lo,hi)),sd=Math.random()<.5?-1:1;return{x:q.x+q.n.x*(fw/2+8*k)*sd,y:q.y+q.n.y*(fw/2+8*k)*sd}};
-  if(par!==3)placeBunker(h,side(.45,.75));
+  if(par!==3&&!th.isles)placeBunker(h,side(.45,.75));
   if(th.pots)for(let i=0;i<4;i++)placeBunker(h,side(.2,.85),.65);
   placeTrees(h,th);
   return h;
@@ -171,6 +188,7 @@ function addHazard(h,type,zone,fallback=true){
 function polyDist(P,p){let d=Infinity;for(let i=0;i<P.length-1;i++)d=Math.min(d,segDist(p,P[i],P[i+1]));return d}
 // Is a point inside the playable area (fairway + rough band, green surround, tee)?
 function inPlay(h,x,y){
+  if(h.isles)return h.isles.some(s=>inBlob(s.o,x,y));
   const P=h.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<h.fw/2+h.rough)return true;
   return Math.hypot(x-h.gc.x,y-h.gc.y)<Math.max(h.gR+h.rough*.7,h.island+h.rough*.5);
 }
@@ -204,12 +222,13 @@ function blob(cx,cy,rx,ry,amp){
 function inBlob(b,x,y){let ins=false;const P=b.pts;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],c=P[j];if((a.y>y)!==(c.y>y)&&x<(c.x-a.x)*(y-a.y)/(c.y-a.y)+a.x)ins=!ins}return ins}
 function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
 function surf(x,y){
-  if(x<0||y<0||x>W||y>H)return'oob';
+  if(x<0||y<0||x>W||y>H)return hole.isles?'water':'oob';
   for(const w of hole.waters)if(inBlob(w,x,y))return'water';
   for(const st of hole.streams)if(polyDist(st.pts,{x,y})<st.w/2)return'water';
   for(const s of hole.sand)if(inBlob(s,x,y))return'sand';
   const dc=Math.hypot(x-hole.gc.x,y-hole.gc.y);
   if(dc<hole.gR&&inBlob(hole.green,x,y))return'green';
+  if(hole.isles){for(const s of hole.isles)if(inBlob(s.o,x,y))return s.f&&inBlob(s.f,x,y)?'fairway':'rough';return'water'}
   if(hole.island&&dc<hole.island)return'water';
   const P=hole.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<hole.fw/2)return'fairway';
   return inPlay(hole,x,y)?'rough':'oob';
@@ -254,6 +273,15 @@ function paintCourse(h){
   const mk=()=>{const c=document.createElement('canvas');c.width=W*ART;c.height=H*ART;const g=c.getContext('2d');g.scale(ART,ART);return[c,g]};
   const [cv,g]=mk();const prev=ctx;ctx=g;
   const col=(THEMES[h.theme]||THEMES.classic).colors||{rough:'#3c7a33',oob:'#173318',stripe:'rgba(0,0,0,.18)'};
+  const P=h.pts;ctx.lineCap=ctx.lineJoin='round';
+  if(h.isles){
+    // open water with soft wave lines, then each island: beach, rough, fairway
+    ctx.fillStyle='#2479b8';ctx.fillRect(0,0,W,H);ctx.strokeStyle='rgba(255,255,255,.07)';ctx.lineWidth=3;
+    for(let y=10;y<H;y+=26){ctx.beginPath();for(let x=0;x<=W;x+=20)ctx.lineTo(x,y+Math.sin(x*.03+y)*4);ctx.stroke()}
+    for(const s of h.isles){blobPath(s.o,1+14/blobR(s.o));ctx.fillStyle='rgba(120,200,235,.35)';ctx.fill();
+      blobPath(s.o,1+6/blobR(s.o));ctx.fillStyle='#e3cf95';ctx.fill();blobPath(s.o);ctx.fillStyle='#3c7a33';ctx.fill();
+      if(s.f){blobPath(s.f,1.04);ctx.fillStyle='#4f9a3e';ctx.fill();blobPath(s.f);ctx.fillStyle='#62b24c';ctx.fill()}}
+  }else{
   // rough everywhere, mowing stripes
   ctx.fillStyle=col.rough;ctx.fillRect(0,0,W,H);
   ctx.fillStyle='rgba(255,255,255,.04)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
@@ -261,11 +289,11 @@ function paintCourse(h){
   const [oc,o]=mk();o.fillStyle=col.oob;o.fillRect(0,0,W,H);o.fillStyle=col.stripe;for(let x=-H;x<W;x+=14){o.beginPath();o.moveTo(x,0);o.lineTo(x+H,H);o.lineTo(x+H+6,H);o.lineTo(x+6,0);o.fill()}
   o.globalCompositeOperation='destination-out';o.strokeStyle=o.fillStyle='rgba(0,0,0,.5)';bandPath(o,h,6);o.strokeStyle=o.fillStyle='#000';bandPath(o,h,0);
   ctx.drawImage(oc,0,0,W,H);
-  const P=h.pts;ctx.lineCap=ctx.lineJoin='round';
   const path=()=>{ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)ctx.lineTo(P[i].x,P[i].y)};
   path();ctx.strokeStyle='#4f9a3e';ctx.lineWidth=h.fw+10*h.k;ctx.stroke();
   path();ctx.strokeStyle='#62b24c';ctx.lineWidth=h.fw;ctx.stroke();
   path();ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=h.fw*.45;ctx.stroke();
+  }
   const c=h.cup;
   // Island green: a ring of water around the green.
   if(h.island){const g=h.gc;circle(g.x,g.y,h.island+6,'#3b7d33');circle(g.x,g.y,h.island,'#2f8fd2');circle(g.x,g.y,h.island-8,'#2884c6')}
@@ -489,7 +517,7 @@ function regenerate(){stopAll();build=null;card=makeCard();holeNo=1;hole=makeHol
 //  1. Shape: Length (par), Theme and Wind are handed out by shuffled rotation (12 s).
 //  2. Hazards: EVERY player picks a hazard and taps where it goes on a map of the hole on their phone (25 s).
 // Anything not picked in time is random. Then a short reveal, and play starts.
-const SHAPE_SECS=12,SHOW_MS=1800,PLACE_SECS=25,REVEAL_MS=3500;
+const SHAPE_SECS=20,SHOW_MS=1800,PLACE_SECS=35,REVEAL_MS=3500;
 const WINDS={calm:{t:'Calm',s:'No wind',r:[0,0]},breezy:{t:'Breezy',s:'4–7 mph',r:[4,7]},strong:{t:'Strong',s:'9–13 mph',r:[9,13]},gale:{t:'Gale',s:'15–20 mph',r:[15,20]}};
 const HAZ={tree:{t:'Tree',s:'One big, annoying tree',sym:'T'},bunker:{t:'Bunker',s:'A sand trap',sym:'B'},pond:{t:'Pond',s:'A patch of water',sym:'P'},stream:{t:'Stream',s:'A creek across the hole',sym:'S'}};
 const ROLES={
@@ -636,7 +664,8 @@ const R=v=>Math.round(v);
 function mapOps(){
   if(!build||(build.stage!=='place'&&build.stage!=='reveal'))return null;
   const h=hole,col=(THEMES[h.theme]||THEMES.classic).colors||{rough:'#3c7a33',oob:'#173318'},line=P=>P.map(q=>[R(q.x),R(q.y)]),poly=b=>b.pts.filter((q,i)=>i%3===0).map(q=>[R(q.x),R(q.y)]);
-  const ops=[{k:'fill',c:col.oob},{k:'line',pts:line(h.pts),w:R((h.fw/2+h.rough)*2),c:col.rough},{k:'circle',x:R(h.gc.x),y:R(h.gc.y),r:R(Math.max(h.gR+h.rough*.7,h.island+h.rough*.5)),c:col.rough},
+  const ops=h.isles?[{k:'fill',c:'#2479b8'},...h.isles.flatMap(s=>[{k:'poly',pts:poly(s.o),c:'#3c7a33'},...(s.f?[{k:'poly',pts:poly(s.f),c:'#62b24c'}]:[])])]
+    :[{k:'fill',c:col.oob},{k:'line',pts:line(h.pts),w:R((h.fw/2+h.rough)*2),c:col.rough},{k:'circle',x:R(h.gc.x),y:R(h.gc.y),r:R(Math.max(h.gR+h.rough*.7,h.island+h.rough*.5)),c:col.rough},
     {k:'line',pts:line(h.pts),w:R(h.fw),c:'#62b24c'}];
   if(h.island)ops.push({k:'circle',x:R(h.gc.x),y:R(h.gc.y),r:R(h.island),c:'#2f8fd2'});
   ops.push({k:'poly',pts:poly(h.green),c:'#80cf60'});

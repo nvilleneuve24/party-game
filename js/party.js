@@ -144,9 +144,12 @@ function push(){
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
-    pv,dv:decorate(game.phoneView(null),null,lead),map:game.sharedMap?game.sharedMap():null,
+    pv,dv:decorate(game.phoneView(null),null,lead),sc:phoneScores(),map:game.sharedMap?game.sharedMap():null,
     menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
+// The scoreboard for phones (names/colours/numbers only, kept small).
+function phoneScores(){if(phase==='lobby'||!game.scores)return null;const s=game.scores();
+  return{cols:s.cols,rows:s.rows.map(r=>({n:r.name,c:r.color,v:r.vals}))}}
 async function startHost(){
   mode='host';keepAwake();$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();updateBanner();resize();
   const L='BCDFGHJKLMNPQRSTVWXZ';code=Array.from({length:4},()=>L[Math.floor(Math.random()*L.length)]).join('');
@@ -419,7 +422,7 @@ function phoneRender(){
   if(st&&st!==lastHostSt){lastHostSt=st;lastHostAt=Date.now()}
   if(!st){$('#pstatus').textContent='Finding the game…';const hosts=pe.filter(p=>p.presence&&p.presence.role==='host').map(p=>p.presence.code);
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
-    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
+    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pScoreBtn').hidden=true;$('#pScoreInline').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
   if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
   const mine=(st.pl||[]).find(x=>x.id===pid);
   const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
@@ -432,11 +435,29 @@ function phoneRender(){
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
   fillOpts(lead&&st.ph==='lobby'&&st.menu);
+  // Scores: shown right on the phone between holes, and behind the Scores button the rest of the time.
+  const sc=st.sc,me=mine?mine.n:'';$('#pScoreBtn').hidden=!sc;
+  const inl=$('#pScoreInline');inl.hidden=!(sc&&st.ph==='done');if(!inl.hidden)fillScores(inl,sc,me);
+  if(psOpen){if(sc)fillScores($('#pScoreSheet'),sc,me);else setPScores(false)}
   if(!lead&&pmenuOpen)setPMenu(false);
   if(lead&&pmenuOpen)fillPMenu(st.menu);
   try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
 }
 $('#pGo').onclick=e=>sendCmd(e.currentTarget.dataset.c);
+// Names come from other players: built with textContent, never as HTML.
+function fillScores(box,sc,me){
+  const key=JSON.stringify(sc)+me;if(box.dataset.k===key)return;box.dataset.k=key;box.innerHTML='';
+  const t=document.createElement('table'),hr=t.insertRow();
+  for(const [i,c] of ['Player',...sc.cols].entries()){const th=document.createElement('th');th.textContent=c;if(i)th.className='n';hr.appendChild(th)}
+  for(const r of sc.rows){const tr=t.insertRow();if(r.n===me)tr.className='me';
+    const td=tr.insertCell(),row=document.createElement('span'),dot=document.createElement('span'),nm=document.createElement('span');
+    row.className='row';row.style.gap='8px';dot.className='dot';dot.style.background=r.c;nm.textContent=r.n;row.append(dot,nm);td.appendChild(row);
+    for(const v of r.v){const c=tr.insertCell();c.className='n';c.textContent=v}}
+  box.appendChild(t);
+}
+let psOpen=false;
+const setPScores=open=>{psOpen=open;$('#pscores').classList.toggle('on',open);if(open&&lastHostSt&&lastHostSt.sc){$('#pScoreSheet').dataset.k='';fillScores($('#pScoreSheet'),lastHostSt.sc,(((lastHostSt.pl||[]).find(x=>x.id===pid))||{}).n||'')}};
+$('#pScoreBtn').onclick=()=>setPScores(true);$('#psClose').onclick=()=>setPScores(false);
 // Pre-match settings on the ★ Host phone, under Start game.
 function fillOpts(m){
   const box=$('#pOpts'),list=m?(m.t||[]).filter(t=>t.lb&&t.tg):[];box.hidden=!list.length;

@@ -75,10 +75,11 @@
 <div id="lpad" class="lctl"></div>
 
 <section id="phone">
-  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme" class="nm"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><button class="alt" id="pMenuBtn" hidden aria-label="Host menu">☰</button></div>
+  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme" class="nm"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><button class="alt" id="pScoreBtn" hidden>Scores</button><button class="alt" id="pMenuBtn" hidden aria-label="Host menu">☰</button></div>
   <p class="ph-info" id="pinfo"></p>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
   <button class="go" id="pGo" hidden></button>
+  <div class="card pscore" id="pScoreInline" hidden></div>
   <div class="stack" id="pOpts" hidden></div>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
@@ -92,6 +93,13 @@
     <div class="row tgl"><span>Big-screen sound</span><button class="alt sm" id="pmSound"></button></div>
     <h3 class="mh">Tuning</h3>
     <div id="ptunes"></div>
+  </div>
+</section>
+
+<section id="pscores" class="layer" style="z-index:7">
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Scoreboard</h2><button class="alt sm" id="psClose" aria-label="Close scores">✕</button></div>
+    <div class="pscore" id="pScoreSheet"></div>
   </div>
 </section>
 

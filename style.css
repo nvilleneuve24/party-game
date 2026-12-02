@@ -91,6 +91,15 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .ph-top .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .crown{flex:none;white-space:nowrap}
 #pMenuBtn{flex:none;width:46px;min-height:40px;padding:0;font-size:20px}
+#pScoreBtn{flex:none;min-height:40px;padding:0 14px;font-size:15px}
+/* phone scoreboard (between holes inline, any time from the Scores button) */
+.pscore table{width:100%;border-collapse:collapse;font-weight:700;margin-top:6px}
+.pscore td,.pscore th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
+.pscore th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.pscore .n{text-align:right;font-variant-numeric:tabular-nums}
+.pscore tr.me td{color:#fff;background:rgba(255,255,255,.06)}
+#pScoreInline{padding:12px 14px}
+#pscores .card{width:min(460px,100%);max-height:calc(100% - 20px);overflow:auto}
 .ph-info{margin:-6px 0 0;font-size:13px;font-weight:700;color:var(--dim)}
 .ph-top .me{display:flex;gap:8px;align-items:center;color:var(--ink)}
 #pstatus{font-size:clamp(24px,7vw,32px)}
@@ -150,3 +159,4 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .mh{font:800 13px Barlow,sans-serif;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);margin:16px 0 4px}
 #pmenu .card{max-height:calc(100% - 20px);overflow:auto}
 @media (prefers-reduced-motion:reduce){#toast,.meter i{transition:none}.demo i{animation-duration:6s}}
+#pscores{background:rgba(0,0,0,.65)}
