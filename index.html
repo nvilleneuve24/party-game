@@ -71,9 +71,9 @@
 <div id="lpad" class="lctl"></div>
 
 <section id="phone">
-  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><div id="pinfo"></div></div>
+  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><div class="ph-right"><span id="pinfo"></span><button class="alt sm" id="pMenuBtn" hidden aria-label="Host menu">☰ Menu</button></div></div>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
-  <div class="row lead" id="plead" hidden><button class="go" id="pGo" hidden></button><button class="alt sm" id="pMenuBtn">Host menu</button></div>
+  <button class="go" id="pGo" hidden></button>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
   <p class="note" id="pnet" style="text-align:center"></p>
@@ -92,8 +92,9 @@
 <!-- One controller: club choices, distance meter, aim, swipe pad. Used on phones and for the on-screen player. -->
 <template id="ctlTpl">
   <div class="ctl">
-    <div class="choices" hidden></div>
-    <div class="sel" hidden><span class="selTxt"></span><button class="alt sm chg">Change club</button></div>
+    <div class="stats" hidden></div>
+    <div class="choices" hidden><p class="chT"></p><div class="chList"></div></div>
+    <div class="sel" hidden><span class="selSk"></span><b class="selTxt"></b><button class="alt sm chg">Change</button></div>
     <div class="dist" hidden>
       <div class="bar"><i class="pow"></i><b class="pin"><span>Pin</span></b></div>
       <div class="ticks"><span>0%</span><span>50%</span><span>100% power</span></div>

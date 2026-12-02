@@ -17,8 +17,8 @@
      onTurn(id)    a new turn starts for this player
      onInput(id,m) a player's message (only called on their turn): {kind:'choose',v} or {kind:'swing',p,a,c}
      round(), info(), hudLabel(), chip(p), banner(p), scores(), phoneView(id)
-   phoneView returns {t,s} status text plus, on your turn: a (controls on), ch (choices),
-   sel (chosen), selTxt, pin (target as % of full power), pinTxt.
+   phoneView returns {t,s} status text plus, on your turn: a (controls on), stats ([{l,v,w}] tiles),
+   chT + ch (choices: {v,t,sk sketch,rec}), sel (chosen), selTxt, selSk, pin (target as % of full power).
    The shell gives: S.players, S.mode, S.phase ('lobby'|'turn'|'busy'|'done'), S.turn,
    S.toast(msg), S.nextTurn(), S.push(), S.banner(), S.sfx(name). */
 window.Games=window.Games||{};
@@ -55,61 +55,53 @@ let card=makeCard(),holeNo=1,hole=null,fly=null,lastShot=null,replay=null,pend=n
 // A 9-hole card: two par 3s, five par 4s, two par 5s, shuffled (par 36).
 function makeCard(){const c=[3,3,4,4,4,4,4,5,5];for(let i=c.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[c[i],c[j]]=[c[j],c[i]]}return c}
 const norm=(x,y)=>{const l=Math.hypot(x,y)||1;return{x:x/l,y:y/l}};
-// Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer.
+// Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer;
+// the whole hole is drawn "zoomed out" (fairway, green, rough, bunkers shrink) so a yard means the same everywhere.
+// Layout, like console golf games: fairway → a band of rough → dark out-of-bounds everywhere else.
+const ROUGH=70;   // width of the rough band beside the fairway (world units, ×k)
 function makeHole(par){
+  const k=par===5?.66:1;
   const cup={x:rnd(850,915),y:rnd(110,450)};
-  let tee,pts,water,k=1;
-  const bunker=(x,y)=>{const r=rnd(22,30);return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
-  if(par===3){
-    tee={x:rnd(430,520),y:rnd(150,410)};pts=[tee,{x:(tee.x+cup.x)/2,y:clamp((tee.y+cup.y)/2+rnd(-50,50),130,430)},cup];
-    water=blob(rnd(tee.x+110,Math.max(tee.x+111,cup.x-150)),clamp((tee.y+cup.y)/2+rnd(-70,70),120,440),rnd(50,72),rnd(36,52),[.14,.12,.05]);
-  }else{
-    tee={x:70,y:rnd(130,430)};pts=[tee,{x:340,y:rnd(130,430)},{x:620,y:rnd(130,430)},cup];
-    water=blob(rnd(420,560),rnd(130,430),rnd(62,88),rnd(42,60),[.14,.12,.05]);
-    if(par===5)k=.66;
-  }
-  const a0=rnd(0,6.28),sand=[0,1].map(i=>{const a=a0+i*rnd(1.6,2.6);return bunker(cup.x+Math.cos(a)*96,clamp(cup.y+Math.sin(a)*96,30,530))});
-  const mid=pts[pts.length-2];if(par!==3)sand.push(bunker(mid.x+rnd(-30,30),mid.y+(Math.random()<.5?-62:62)));
-  if(par===5)sand.push(bunker(pts[1].x+rnd(-30,30),pts[1].y+(Math.random()<.5?-62:62)));
+  let tee,pts;
+  if(par===3){tee={x:rnd(400,480),y:rnd(150,410)};pts=[tee,{x:(tee.x+cup.x)/2,y:clamp((tee.y+cup.y)/2+rnd(-50,50),130,430)},cup]}
+  else{tee={x:70,y:rnd(130,430)};pts=[tee,{x:340,y:rnd(130,430)},{x:620,y:rnd(130,430)},cup]}
+  // Par 5 keeps a wider fairway and full-width rough than strict zooming would give, so long holes stay fair.
+  const fw=110*(par===5?.82:1),gr=72*k,rough=ROUGH;
+  // Water sits on or beside the fairway (a carry or a side hazard), never off in the out-of-bounds.
+  const wSeg=par===3?0:1,A=pts[wSeg],B=pts[wSeg+1],wt=par===3?rnd(.35,.6):rnd(.2,.8),nv=norm(-(B.y-A.y),B.x-A.x),wo=rnd(-1,1)*(fw/2+rough*.4);
+  const wx=A.x+(B.x-A.x)*wt+nv.x*wo,wy=A.y+(B.y-A.y)*wt+nv.y*wo;
+  const water=par===3?blob(wx,wy,rnd(50,68),rnd(36,50),[.14,.12,.05]):blob(wx,wy,rnd(62,84)*k,rnd(42,58)*k,[.14,.12,.05]);
+  const bunker=(x,y)=>{const r=rnd(22,30)*k;return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
+  const a0=rnd(0,6.28),sand=[0,1].map(i=>{const a=a0+i*rnd(1.6,2.6),d=gr+24*k;return bunker(cup.x+Math.cos(a)*d,clamp(cup.y+Math.sin(a)*d,30,530))});
+  const side=(P,off)=>{const n=norm(-(P[1].y-P[0].y),P[1].x-P[0].x),sd=Math.random()<.5?-1:1,t=rnd(.6,.9);return{x:P[0].x+(P[1].x-P[0].x)*t+n.x*off*sd,y:P[0].y+(P[1].y-P[0].y)*t+n.y*off*sd}};
+  if(par!==3){const b=side([pts[1],pts[2]],fw/2+8*k);sand.push(bunker(b.x,b.y))}
+  if(par===5){const b=side([pts[0],pts[1]],fw/2+8*k);sand.push(bunker(b.x,b.y))}
   // Wind: 0–15 mph, any direction; calm-ish more often than not.
   const mph=Math.round(Math.pow(Math.random(),1.4)*15),wa=rnd(0,Math.PI*2);
-  // Par 5 is drawn "zoomed out" (k<1): fairway and green shrink so a yard means the same on every hole.
-  const h={par,k,tee,cup,pts,water,sand,oob:[],trees:[],fw:110*k,gr:72*k,wind:{mph,a:wa}};
-  placeOob(h);placeTrees(h);
+  const h={par,k,tee,cup,pts,water,sand,trees:[],fw,gr,rough,wind:{mph,a:wa},art:null};
+  placeTrees(h);
   return h;
 }
-// Out of bounds inside each dogleg corner, so cutting the corner costs a stroke.
-function placeOob(h){
-  const P=h.pts;
-  for(let i=1;i<P.length-1;i++){
-    const a=norm(P[i].x-P[i-1].x,P[i].y-P[i-1].y),b=norm(P[i+1].x-P[i].x,P[i+1].y-P[i].y);
-    const turn=Math.acos(clamp(a.x*b.x+a.y*b.y,-1,1));if(turn<.32)continue;   // under ~18°: not a dogleg
-    const ins=norm(b.x-a.x,b.y-a.y);
-    for(let d=h.fw/2+70,tries=0;tries<8;tries++,d+=16){
-      const cx=P[i].x+ins.x*d,cy=P[i].y+ins.y*d,o=blob(cx,cy,rnd(80,100),rnd(50,62),[.12,.08,.04]);
-      const clearFw=o.pts.every(q=>{for(let j=0;j<P.length-1;j++)if(segDist(q,P[j],P[j+1])<h.fw/2+12)return false;return true});
-      const clearOther=Math.hypot(cx-h.cup.x,cy-h.cup.y)>h.gr+110&&Math.hypot(cx-h.tee.x,cy-h.tee.y)>130&&Math.hypot(cx-h.water.x,cy-h.water.y)>140;
-      if(clearFw&&clearOther&&cx>40&&cx<W-40&&cy>30&&cy<H-30){h.oob.push(o);break}
-    }
-  }
+// Is a point inside the playable area (fairway + rough band, green surround, tee)?
+function inPlay(h,x,y){
+  const P=h.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<h.fw/2+h.rough)return true;
+  return Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+h.rough*.8;
 }
-// Trees in the rough along the fairway edges, plus near each dogleg corner.
+// Trees: a few in the rough along the fairway (in play), plus a dark forest out of bounds (scenery that also blocks).
 function placeTrees(h){
-  const P=h.pts,want=h.par===3?rnd(3,5)|0:rnd(5,8)|0,out=h.trees;
-  const fits=(x,y,r)=>{
-    if(x<r+10||y<r+10||x>W-r-10||y>H-r-10)return false;
+  const P=h.pts,want=h.par===3?rnd(3,5)|0:rnd(5,8)|0,out=h.trees,k=h.k;
+  const fits=(x,y,r,gap)=>{
+    if(x<-10||y<-10||x>W+10||y>H+10)return false;
     for(let j=0;j<P.length-1;j++)if(segDist({x,y},P[j],P[j+1])<h.fw/2+4)return false;
-    if(Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+40||Math.hypot(x-h.tee.x,y-h.tee.y)<110)return false;
-    for(const b of [h.water,...h.sand,...h.oob])if(Math.hypot(x-b.x,y-b.y)<r+70&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
-    return out.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+26);
+    if(Math.hypot(x-h.cup.x,y-h.cup.y)<h.gr+40*k||Math.hypot(x-h.tee.x,y-h.tee.y)<110*k)return false;
+    for(const b of [h.water,...h.sand])if(Math.hypot(x-b.x,y-b.y)<r+90&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
+    return out.every(t=>Math.hypot(t.x-x,t.y-y)>t.r+r+gap);
   };
-  const add=(x,y)=>{const r=rnd(20,28);if(fits(x,y,r)){out.push({x,y,r,h:55,s:rnd(0,6.28)});return true}return false};
-  for(let i=1;i<P.length-1;i++){const a=norm(P[i].x-P[i-1].x,P[i].y-P[i-1].y),b=norm(P[i+1].x-P[i].x,P[i+1].y-P[i].y),ins=norm(b.x-a.x,b.y-a.y);
-    add(P[i].x+ins.x*(h.fw/2+rnd(26,46))+rnd(-25,25),P[i].y+ins.y*(h.fw/2+rnd(26,46))+rnd(-25,25))}
-  for(let n=0;n<200&&out.length<want;n++){
-    const j=Math.floor(rnd(0,P.length-1)),t=rnd(.15,.85),A=P[j],B=P[j+1],nv=norm(-(B.y-A.y),B.x-A.x),side=Math.random()<.5?-1:1,off=h.fw/2+rnd(18,85);
-    add(A.x+(B.x-A.x)*t+nv.x*off*side,A.y+(B.y-A.y)*t+nv.y*off*side);
-  }
+  const add=(x,y,r,gap,dark)=>{if(fits(x,y,r,gap)){out.push({x,y,r,h:55,s:rnd(0,6.28),dark});return true}return false};
+  const along=off=>{const j=Math.floor(rnd(0,P.length-1)),t=rnd(.1,.9),A=P[j],B=P[j+1],nv=norm(-(B.y-A.y),B.x-A.x),sd=Math.random()<.5?-1:1;return{x:A.x+(B.x-A.x)*t+nv.x*off*sd,y:A.y+(B.y-A.y)*t+nv.y*off*sd}};
+  let inPlayN=0;for(let n=0;n<300&&inPlayN<want;n++){const r=rnd(20,28)*k,q=along(h.fw/2+rnd(14,h.rough-r*.6));if(add(q.x,q.y,r,26,false))inPlayN++}
+  for(let n=0;n<500&&out.length<inPlayN+34;n++){const r=rnd(22,32)*k,q=Math.random()<.6?along(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
+    if(!inPlay(h,q.x,q.y)&&!inPlay(h,q.x+r*.7,q.y)&&!inPlay(h,q.x-r*.7,q.y)&&!inPlay(h,q.x,q.y+r*.7)&&!inPlay(h,q.x,q.y-r*.7))add(q.x,q.y,r,4,true)}
 }
 function blob(cx,cy,rx,ry,amp){
   const rot=rnd(0,6.28),ph=[rnd(0,6.28),rnd(0,6.28),rnd(0,6.28)],n=40,pts=[];
@@ -121,12 +113,11 @@ function inBlob(b,x,y){let ins=false;const P=b.pts;for(let i=0,j=P.length-1;i<P.
 function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
 function surf(x,y){
   if(x<0||y<0||x>W||y>H)return'oob';
-  for(const o of hole.oob)if(inBlob(o,x,y))return'oob';
   if(inBlob(hole.water,x,y))return'water';
   for(const s of hole.sand)if(inBlob(s,x,y))return'sand';
   if(Math.hypot(x-hole.cup.x,y-hole.cup.y)<hole.gr)return'green';
   const P=hole.pts;for(let i=0;i<P.length-1;i++)if(segDist({x,y},P[i],P[i+1])<hole.fw/2)return'fairway';
-  return'rough';
+  return inPlay(hole,x,y)?'rough':'oob';
 }
 const distTo=b=>Math.hypot(hole.cup.x-b.x,hole.cup.y-b.y);
 const yds=b=>Math.round(distTo(b)/2/hole.k);
@@ -143,52 +134,65 @@ function maxYds(id,b){
   return Math.max(1,Math.round(units/2/hole.k));
 }
 const LIENAME={rough:'from the rough',sand:'from the sand'};
+// Little flight pictures for the club buttons (x along 0–100, h = height): arc, bounces, roll.
+const SKETCH={driver:{air:[66,15],hops:[[78,5],[86,2]],roll:98},wedge:{air:[40,30],hops:[[45,2]],roll:49},putter:{roll:64}};
+// Suggested club: putter on the green (or a short putt from the fairway), wedge if it can reach, else driver.
+function recommend(b){
+  const lie=surf(b.x,b.y),d=yds(b);
+  if(lie==='green'||(lie==='fairway'&&d<=maxYds('putter',b)*.6))return'putter';
+  return d<=maxYds('wedge',b)*1.05?'wedge':'driver';
+}
 // Wind as an acceleration on the ball while it's in the air (≈7 units/s² per mph).
 const windVec=()=>{const w=hole.wind,s=w.mph*7*T.wind*hole.k;return{x:Math.cos(w.a)*s,y:Math.sin(w.a)*s}};
 const ARROWS=['→','↘','↓','↙','←','↖','↑','↗'];
 const windTxt=()=>{const w=hole.wind;if(!T.wind||w.mph<2)return'calm';return`wind ${w.mph} mph ${ARROWS[Math.round(w.a/(Math.PI/4))%8]}`};
 
 /* ---------- drawing ---------- */
-function drawCourse(){
-  ctx.fillStyle='#2e6a2b';ctx.fillRect(0,0,W,H);
-  ctx.fillStyle='rgba(255,255,255,.035)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
-  for(const o of hole.oob)drawOob(o);
-  const P=hole.pts;ctx.lineCap=ctx.lineJoin='round';
+// The ground never changes during a hole, so it's painted once into an off-screen picture (hole.art).
+const ART=2;   // picture resolution (2 pixels per world unit)
+function bandPath(c,h,extra){
+  const P=h.pts;c.lineCap=c.lineJoin='round';c.lineWidth=(h.fw/2+h.rough+extra)*2;
+  c.beginPath();c.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)c.lineTo(P[i].x,P[i].y);c.stroke();
+  c.beginPath();c.arc(h.cup.x,h.cup.y,h.gr+h.rough*.8+extra,0,7);c.fill();
+}
+function paintCourse(h){
+  const mk=()=>{const c=document.createElement('canvas');c.width=W*ART;c.height=H*ART;const g=c.getContext('2d');g.scale(ART,ART);return[c,g]};
+  const [cv,g]=mk();const prev=ctx;ctx=g;
+  // rough everywhere, mowing stripes
+  ctx.fillStyle='#3c7a33';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(255,255,255,.04)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
+  // out-of-bounds layer: dark, with the playable band cut out of it (soft edge first, then the band)
+  const [oc,o]=mk();o.fillStyle='#173318';o.fillRect(0,0,W,H);o.fillStyle='rgba(0,0,0,.18)';for(let x=-H;x<W;x+=14){o.beginPath();o.moveTo(x,0);o.lineTo(x+H,H);o.lineTo(x+H+6,H);o.lineTo(x+6,0);o.fill()}
+  o.globalCompositeOperation='destination-out';o.strokeStyle=o.fillStyle='rgba(0,0,0,.5)';bandPath(o,h,6);o.strokeStyle=o.fillStyle='#000';bandPath(o,h,0);
+  ctx.drawImage(oc,0,0,W,H);
+  const P=h.pts;ctx.lineCap=ctx.lineJoin='round';
   const path=()=>{ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)ctx.lineTo(P[i].x,P[i].y)};
-  path();ctx.strokeStyle='#4a9439';ctx.lineWidth=hole.fw+10;ctx.stroke();
-  path();ctx.strokeStyle='#5fae4a';ctx.lineWidth=hole.fw;ctx.stroke();
-  path();ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=hole.fw*.45;ctx.stroke();
-  const c=hole.cup;circle(c.x,c.y,hole.gr+7,'#53a243');circle(c.x,c.y,hole.gr,'#7fce5f');circle(c.x,c.y,hole.gr*.6,'rgba(255,255,255,.05)');
-  for(const s of hole.sand){
+  path();ctx.strokeStyle='#4f9a3e';ctx.lineWidth=h.fw+10*h.k;ctx.stroke();
+  path();ctx.strokeStyle='#62b24c';ctx.lineWidth=h.fw;ctx.stroke();
+  path();ctx.strokeStyle='rgba(255,255,255,.06)';ctx.lineWidth=h.fw*.45;ctx.stroke();
+  const c=h.cup;circle(c.x,c.y,h.gr+7*h.k,'#57a645');circle(c.x,c.y,h.gr,'#80cf60');circle(c.x,c.y,h.gr*.6,'rgba(255,255,255,.05)');
+  for(const s of h.sand){
     blobPath(s,1.12);ctx.fillStyle='#4a9439';ctx.fill();
     blobPath(s,1,0,2.5);ctx.fillStyle='#b59c62';ctx.fill();
     blobPath(s);ctx.fillStyle='#ead79f';ctx.fill();ctx.strokeStyle='#c8b077';ctx.lineWidth=2;ctx.stroke();
     blobPath(s,.55,-4,-3);ctx.fillStyle='rgba(255,255,255,.2)';ctx.fill()}
-  const w=hole.water;
+  const w=h.water;
   blobPath(w,1.07);ctx.fillStyle='#3b7d33';ctx.fill();
   blobPath(w);ctx.fillStyle='#2f8fd2';ctx.fill();
   blobPath(w,.72,3,4);ctx.fillStyle='#1b6fae';ctx.fill();
   blobPath(w,.3,-14,-10);ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill();
-  const t=hole.tee;ctx.fillStyle='#74c25a';ctx.fillRect(t.x-26,t.y-20,52,40);circle(t.x-8,t.y-14,4,'#fff');circle(t.x-8,t.y+14,4,'#fff');
-  ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=3;ctx.setLineDash([10,10]);ctx.strokeRect(1.5,1.5,W-3,H-3);ctx.setLineDash([]);
+  const t=h.tee,tk=h.k;ctx.fillStyle='#74c25a';ctx.fillRect(t.x-26*tk,t.y-20*tk,52*tk,40*tk);circle(t.x-8*tk,t.y-14*tk,4,'#fff');circle(t.x-8*tk,t.y+14*tk,4,'#fff');
   circle(c.x,c.y,7,'#0b0b0b');
+  ctx=prev;return cv;
 }
-// Out of bounds: dark scrub with hatching, ringed by white stakes.
-function drawOob(o){
-  blobPath(o);ctx.fillStyle='#1f3a1c';ctx.fill();
-  ctx.save();blobPath(o);ctx.clip();ctx.strokeStyle='rgba(0,0,0,.28)';ctx.lineWidth=3;
-  for(let x=o.x-140;x<o.x+140;x+=12){ctx.beginPath();ctx.moveTo(x,o.y-110);ctx.lineTo(x+110,o.y+110);ctx.stroke()}
-  ctx.restore();
-  blobPath(o);ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.stroke();ctx.setLineDash([]);
-  o.pts.forEach((q,i)=>{if(i%4)return;circle(q.x,q.y+1.5,4,'rgba(0,0,0,.35)');circle(q.x,q.y,3.5,'#fff')});
-  ctx.font='700 12px Barlow,sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.7)';ctx.fillText('OUT OF BOUNDS',o.x,o.y+4);
-}
+function drawCourse(){if(!hole.art)hole.art=paintCourse(hole);ctx.drawImage(hole.art,0,0,W,H)}
 // Top-down tree: shadow, canopy of a few overlapping circles, a highlight.
+// Forest trees out of bounds are drawn darker so they sit back.
 function drawTree(t){
   ctx.beginPath();ctx.ellipse(t.x+7,t.y+6,t.r*1.05,t.r*.9,0,0,7);ctx.fillStyle='rgba(0,0,0,.28)';ctx.fill();
-  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.38,t.y+Math.sin(a)*t.r*.38,t.r*.66,'#123816')}
-  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.36,t.y+Math.sin(a)*t.r*.36,t.r*.56,'#2f7d34')}
-  circle(t.x,t.y,t.r*.6,'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
+  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.38,t.y+Math.sin(a)*t.r*.38,t.r*.66,t.dark?'#0c240e':'#123816')}
+  for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.36,t.y+Math.sin(a)*t.r*.36,t.r*.56,t.dark?'#1d4d21':'#2f7d34')}
+  circle(t.x,t.y,t.r*.6,t.dark?'#245a28':'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
 }
 function drawWind(){
   const w=hole.wind,x=48,y=48,calm=!T.wind||w.mph<2;
@@ -222,14 +226,14 @@ function aimDir(p){return Math.atan2(hole.cup.y-p.ball.y,hole.cup.x-p.ball.x)+(p
 function render(g){
   ctx=g;drawCourse();
   const turn=S.turn,aiming=S.phase==='turn',cur=players.get(turn);
-  // Aim line once a club is picked: dashed to the club's full-power distance.
+  for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
+  for(const t of hole.trees)drawTree(t);
+  // Aim line once a club is picked (drawn above trees so it's never hidden): dashed to the club's full-power distance.
   if(S.mode==='host'&&aiming&&cur&&cur.club){const c=clubAt(cur.club,cur.ball),a=aimDir(cur),reach=maxYds(cur.club,cur.ball)*2*hole.k;
     const ex=cur.ball.x+Math.cos(a)*reach,ey=cur.ball.y+Math.sin(a)*reach;
     ctx.setLineDash([8,8]);ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);
     ctx.beginPath();ctx.arc(ex,ey,10,0,7);ctx.strokeStyle='#fff';ctx.stroke();
     ctx.font='700 13px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.55)';const lb=`${c.n} 100%`;ctx.strokeText(lb,ex,ey-16);ctx.fillStyle='#fff';ctx.fillText(lb,ex,ey-16)}
-  for(const [id,p] of players){if(p.holed||(fly&&fly.id===id))continue;drawBall(p.ball.x,p.ball.y,0,p.color,id===turn?p.name:'',id===turn&&aiming)}
-  for(const t of hole.trees)drawTree(t);
   drawPin();
   if(fly){drawTrail(fly.trail,.55);const p=players.get(fly.id);drawBall(fly.x,fly.y,fly.z,p?p.color:'#fff','',false)}
   if(replay)drawReplay();
@@ -388,15 +392,12 @@ function phoneView(id){
     return{t:'Hole complete',s:mine?`You took ${mine.strokes} · total ${mine.total} (${toPar(mine)})`:'Check the big screen.'};
   }
   if(myTurn){
-    const b=mine.ball,d=yds(b),base=`Pin ${d} yds${lieTxt(b)} · ${windTxt()} · stroke ${mine.strokes+1}`;
-    if(!mine.club){
-      const onGreen=surf(b.x,b.y)==='green';
-      return{t:'You’re up! Pick a club',s:base,a:true,sel:null,
-        ch:CLUBS.map(c=>({v:c.id,t:c.n,s:c.vz?`flies ${maxYds(c.id,b)} yds`:`rolls ${maxYds(c.id,b)} yds`,hi:onGreen&&c.id==='putter'}))};
-    }
-    const c=CLUB[mine.club],mx=maxYds(mine.club,b);
-    return{t:'You’re up!',s:base,a:true,sel:mine.club,selTxt:`${c.n} · ${c.vz?'flies':'rolls'} up to ${mx} yds`,
-      pin:Math.round(d/mx*100),pinTxt:`Pin ${d} yds`};
+    const b=mine.ball,d=yds(b),lie=surf(b.x,b.y),w=hole.wind,calm=!T.wind||w.mph<2;
+    const v={t:'Your shot',s:`Stroke ${mine.strokes+1} · Par ${hole.par}`,a:true,
+      stats:[{l:'To pin',v:`${d} yds`},{l:'Lie',v:lie[0].toUpperCase()+lie.slice(1),w:lie==='rough'||lie==='sand'},{l:'Wind',v:calm?'Calm':`${w.mph} mph ${ARROWS[Math.round(w.a/(Math.PI/4))%8]}`}]};
+    if(!mine.club){const rec=recommend(b);return{...v,sel:null,chT:'Pick a club',ch:CLUBS.map(c=>({v:c.id,t:c.n,sk:SKETCH[c.id],rec:c.id===rec}))}}
+    const mx=maxYds(mine.club,b);
+    return{...v,sel:mine.club,selTxt:CLUB[mine.club].n,selSk:SKETCH[mine.club],pin:Math.round(d/mx*100)};
   }
   if(mine&&mine.holed&&!replay)return{t:'You’re in the hole',s:`${mine.strokes} strokes · waiting for the others`};
   if(mine&&cur===mine&&(fly||ph==='busy'))return{t:replay?'Instant replay':'Nice swing!',s:fly?'Ball in the air…':'Watch the big screen.'};
@@ -414,6 +415,6 @@ return{
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>`Hole ${holeNo}/${HOLES} · Par ${hole.par}`,
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
   banner,scores,phoneView,
-  _debug:{get hole(){return hole},surf,maxYds,clubAt,CLUBS}
+  _debug:{get hole(){return hole},surf,maxYds,clubAt,CLUBS,recommend}
 };
 };

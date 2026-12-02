@@ -215,12 +215,27 @@ function analyze(P,full=2.2){
 }
 const curveTxt=c=>c>.6?'slices right':c>.15?'fades right':c<-.6?'hooks left':c<-.15?'draws left':'straight';
 const powColor=p=>p<.5?'#8fe36b':p<.85?'#ffd23f':'#ff4338';
+// Small flight picture from numbers the host sends: {air:[landX,height], hops:[[x,h],…], roll:x} on a 0–100 track.
+// Built as SVG shapes (never host-sent markup), so nothing from the network becomes HTML.
+function sketch(sk){
+  const NS='http://www.w3.org/2000/svg',svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 120 44');svg.setAttribute('class','sk');svg.setAttribute('aria-hidden','true');
+  const add=(tag,a)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);svg.appendChild(e);return e};
+  const G=36,X=v=>8+clamp(+v||0,0,100)*1.04,Y=h=>G-clamp(+h||0,0,40)*2*.95;
+  add('line',{x1:2,y1:G+1,x2:118,y2:G+1,class:'gnd'});
+  let x=X(0),end=x;
+  if(sk&&Array.isArray(sk.air)){const x1=X(sk.air[0]);add('path',{d:`M${x} ${G} Q${(x+x1)/2} ${Y(sk.air[1])} ${x1} ${G}`,class:'arc'});x=end=x1}
+  for(const hp of (sk&&Array.isArray(sk.hops)?sk.hops:[]).slice(0,4)){const x1=X(hp[0]);add('path',{d:`M${x} ${G} Q${(x+x1)/2} ${Y(hp[1])} ${x1} ${G}`,class:'hop'});x=end=x1}
+  if(sk&&sk.roll!=null){const x1=X(sk.roll);if(x1>x+2){add('line',{x1:x+2,y1:G,x2:x1-4,y2:G,class:'roll'});end=x1}}
+  add('path',{d:`M${end} ${G} l-6 -4 v8 z`,class:'tip'});
+  add('circle',{cx:X(0),cy:G-3.5,r:3.5,class:'ball'});
+  return svg;
+}
 /* Controller: club choices → distance meter + aim + swipe pad. Your swipe stays drawn until your next turn,
    showing the pull-down (dim), the flick (coloured by power) and a dashed straight line to compare the bend. */
 function Controller(root,send,{phone=false}={}){
   root.appendChild($('#ctlTpl').content.cloneNode(true));
   const q=s=>root.querySelector(s),pad=q('.pad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
-  let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',holdT=null;
+  let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',stKey='',selKey='',holdT=null;
   const setAim=v=>{aim=clamp(v,-45,45);q('.aimLbl').textContent=aim===0?'Aim: at the pin':`Aim: ${Math.abs(aim)}° ${aim<0?'left':'right'}`;send({aim})};
   // Hold ◀ ▶ to keep turning.
   const hold=(btn,d)=>{const stop=()=>{clearTimeout(holdT);holdT=null};
@@ -260,14 +275,23 @@ function Controller(root,send,{phone=false}={}){
     if(active&&!was){trace=null;live=null;q('.feed').textContent='';q('.pow').style.width='0%';setAim(0);
       if(phone){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}}
     const choosing=active&&v.ch&&!v.sel,ready=active&&!!v.sel;
+    // Stat tiles (to pin / lie / wind) on your turn.
+    const stats=q('.stats'),sk=JSON.stringify(active&&v.stats||null);stats.hidden=!(active&&Array.isArray(v.stats));
+    if(sk!==stKey){stKey=sk;stats.innerHTML='';for(const t of (active&&v.stats)||[]){const d=document.createElement('div');d.className='stat'+(t.w?' w':'');
+      const l=document.createElement('small'),b=document.createElement('b');l.textContent=t.l;b.textContent=t.v;d.append(l,b);stats.appendChild(d)}}
     const ch=q('.choices');ch.hidden=!choosing;
-    if(choosing){const key=JSON.stringify(v.ch);if(key!==chKey){chKey=key;ch.innerHTML='';
-      for(const c of v.ch){const b=document.createElement('button');b.className=c.hi?'hi':'';const t=document.createElement('span');t.textContent=c.t;const sm=document.createElement('small');sm.textContent=c.s;b.append(t,sm);
-        b.onclick=()=>send({input:{id:uid(),kind:'choose',v:c.v}});ch.appendChild(b)}}}else chKey='';
-    q('.sel').hidden=!ready;if(ready)q('.selTxt').textContent=v.selTxt||'';
+    if(choosing){const key=JSON.stringify(v.ch)+v.chT;if(key!==chKey){chKey=key;q('.chT').textContent=v.chT||'';const list=q('.chList');list.innerHTML='';
+      for(const c of v.ch){const b=document.createElement('button');if(c.rec)b.className='rec';
+        const t=document.createElement('span');t.textContent=c.t;b.append(t);
+        if(c.sk)b.append(sketch(c.sk));
+        if(c.rec){const r=document.createElement('span');r.className='recTag';r.textContent='Recommended';b.append(r)}
+        b.onclick=()=>send({input:{id:uid(),kind:'choose',v:c.v}});list.appendChild(b)}}}else chKey='';
+    q('.sel').hidden=!ready;
+    if(ready){const k2=JSON.stringify([v.selTxt,v.selSk]);if(k2!==selKey){selKey=k2;q('.selTxt').textContent=v.selTxt||'';const box=q('.selSk');box.innerHTML='';if(v.selSk)box.append(sketch(v.selSk))}}
     const showDist=(ready&&v.pin!=null)||(!!trace&&!!trace.s);q('.dist').hidden=!showDist;
     const pin=q('.pin');pin.hidden=!(ready&&v.pin!=null);
-    if(ready&&v.pin!=null){pin.style.left=`${clamp(v.pin,0,100)}%`;pin.querySelector('span').textContent=v.pin>100?'Pin ▶ (past full power)':`Pin ${v.pin}%`}
+    if(ready&&v.pin!=null){const at=clamp(v.pin,0,100);pin.style.left=`${at}%`;pin.classList.toggle('r',at>78);pin.classList.toggle('l',at<22);
+      pin.querySelector('span').textContent=v.pin>100?'Pin is past 100% ▶':`Pin ${v.pin}%`}
     if(ready&&!trace)q('.pow').style.width='0%';
     q('.aim').hidden=!ready;
     pad.hidden=choosing;pad.classList.toggle('off',!ready);
@@ -302,7 +326,7 @@ function phoneRender(){
   if(st&&st!==lastHostSt){lastHostSt=st;lastHostAt=Date.now()}
   if(!st){$('#pstatus').textContent='Finding the game…';const hosts=pe.filter(p=>p.presence&&p.presence.role==='host').map(p=>p.presence.code);
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
-    pctl.update({},{});$('#plead').hidden=true;$('#pcrown').hidden=true;return}
+    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pGo').hidden=true;return}
   if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
   const mine=(st.pl||[]).find(x=>x.id===pid);
   const v=(st.pv&&st.pv[pid])||st.dv||{t:'Hang tight',s:''};
@@ -311,7 +335,7 @@ function phoneRender(){
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
   pctl.update(v,st.lo);
   // ★ Host controls
-  const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#plead').hidden=!lead;
+  const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
   if(!lead&&pmenuOpen)setPMenu(false);
