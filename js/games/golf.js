@@ -72,10 +72,14 @@ function makeHole(par){
   const wx=A.x+(B.x-A.x)*wt+nv.x*wo,wy=A.y+(B.y-A.y)*wt+nv.y*wo;
   const water=par===3?blob(wx,wy,rnd(50,68),rnd(36,50),[.14,.12,.05]):blob(wx,wy,rnd(62,84)*k,rnd(42,58)*k,[.14,.12,.05]);
   const bunker=(x,y)=>{const r=rnd(22,30)*k;return blob(x,y,r*1.4,r*.85,[.22,.1,.04])};
-  const a0=rnd(0,6.28),sand=[0,1].map(i=>{const a=a0+i*rnd(1.6,2.6),d=gr+24*k;return bunker(cup.x+Math.cos(a)*d,clamp(cup.y+Math.sin(a)*d,30,530))});
-  const side=(P,off)=>{const n=norm(-(P[1].y-P[0].y),P[1].x-P[0].x),sd=Math.random()<.5?-1:1,t=rnd(.6,.9);return{x:P[0].x+(P[1].x-P[0].x)*t+n.x*off*sd,y:P[0].y+(P[1].y-P[0].y)*t+n.y*off*sd}};
-  if(par!==3){const b=side([pts[1],pts[2]],fw/2+8*k);sand.push(bunker(b.x,b.y))}
-  if(par===5){const b=side([pts[0],pts[1]],fw/2+8*k);sand.push(bunker(b.x,b.y))}
+  // Hazards must not overlap: a new bunker tries up to 12 spots until it's clear of the water and other bunkers.
+  const sand=[],clear=b=>[water,...sand].every(o=>Math.hypot(o.x-b.x,o.y-b.y)>blobR(o)+blobR(b)+12);
+  const place=spot=>{for(let i=0;i<12;i++){const q=spot(),b=bunker(q.x,q.y);if(clear(b)){sand.push(b);return}}};
+  const a0=rnd(0,6.28),gd=gr+24*k;
+  for(let i=0;i<2;i++)place(()=>{const a=a0+i*rnd(1.6,2.6)+rnd(-.6,.6);return{x:cup.x+Math.cos(a)*gd,y:clamp(cup.y+Math.sin(a)*gd,30,530)}});
+  const side=(P,off)=>()=>{const n=norm(-(P[1].y-P[0].y),P[1].x-P[0].x),sd=Math.random()<.5?-1:1,t=rnd(.45,.9);return{x:P[0].x+(P[1].x-P[0].x)*t+n.x*off*sd,y:P[0].y+(P[1].y-P[0].y)*t+n.y*off*sd}};
+  if(par!==3)place(side([pts[1],pts[2]],fw/2+8*k));
+  if(par===5)place(side([pts[0],pts[1]],fw/2+8*k));
   // Wind: 0–15 mph, any direction; calm-ish more often than not.
   const mph=Math.round(Math.pow(Math.random(),1.4)*15),wa=rnd(0,Math.PI*2);
   const h={par,k,tee,cup,pts,water,sand,trees:[],fw,gr,rough,wind:{mph,a:wa},art:null};
@@ -103,6 +107,8 @@ function placeTrees(h){
   for(let n=0;n<500&&out.length<inPlayN+34;n++){const r=rnd(22,32)*k,q=Math.random()<.6?along(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
     if(!inPlay(h,q.x,q.y)&&!inPlay(h,q.x+r*.7,q.y)&&!inPlay(h,q.x-r*.7,q.y)&&!inPlay(h,q.x,q.y+r*.7)&&!inPlay(h,q.x,q.y-r*.7))add(q.x,q.y,r,4,true)}
 }
+// Rough radius of a blob (farthest outline point from its centre).
+const blobR=b=>Math.max(...b.pts.map(q=>Math.hypot(q.x-b.x,q.y-b.y)));
 function blob(cx,cy,rx,ry,amp){
   const rot=rnd(0,6.28),ph=[rnd(0,6.28),rnd(0,6.28),rnd(0,6.28)],n=40,pts=[];
   for(let i=0;i<n;i++){const a=i/n*Math.PI*2,r=1+amp[0]*Math.sin(2*a+ph[0])+amp[1]*Math.sin(3*a+ph[1])+amp[2]*Math.sin(5*a+ph[2]);
