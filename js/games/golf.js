@@ -18,7 +18,7 @@
      pickNext()    id of who plays next, or null when the hole/round is over (skips p.away if it can)
      onTurn(id)    a new turn starts for this player
      onInput(id,m) a player's message (only called on their turn): {kind:'choose',v} or {kind:'swing',p,a,c}
-     round(), info(), hudLabel(), chip(p), banner(p), scores(), phoneView(id)
+     round(), info(), hudLabel(), barInfo() {t,s} for the big screen's bottom bar, chip(p), banner(p), scores(), phoneView(id)
    phoneView returns {t,s} status text plus, on your turn: a (controls on), stats ([{l,v,w}] tiles),
    chT + ch (choices: {v,t,sk sketch,rec}), sel (chosen), selTxt, selSk, pin (target as % of full power).
    The shell gives: S.players, S.mode, S.phase ('lobby'|'turn'|'busy'|'done'), S.turn,
@@ -563,7 +563,10 @@ function onSetupInput(id,m){
     r.v=m.v;S.sfx('tap');if([...build.roles.values()].every(l=>!pending(l)))build.until=Math.min(build.until,Date.now()+600);S.push();return;
   }
   if(build.stage!=='place')return;
-  const pl=build.place.get(id);if(!pl||pl.locked)return;
+  let pl=build.place.get(id);
+  // Someone who was away when building started (phone asleep, reconnecting) still gets to place one.
+  if(!pl&&players.has(id)){pl={type:null,x:null,y:null,locked:false,err:''};build.place.set(id,pl)}
+  if(!pl||pl.locked)return;
   if(m.kind==='choose'){
     if(m.v==='back'){pl.type=null;pl.x=pl.y=null;pl.shape=null;pl.err=''}
     else if(m.v==='lock'){if(pl.x!=null)pl.locked=true}
@@ -688,7 +691,7 @@ function drawBuild(){
   }
   // reveal: the finished hole underneath, a summary on top
   const rows=[...build.place].map(([id,pl])=>{const p=players.get(id),sh=(build.roles.get(id)||[]).map(pickTxt);return{n:p?p.name:'',c:p&&p.color,v:[...sh,pl.type?HAZ[pl.type].t:''].filter(Boolean).join('  ·  '),col:'#ffd23f',big:true}});
-  panel(`Hole ${holeNo}, built by you`,shape,rows,false);
+  panel(`Hole ${holeNo}`,shape,rows,false);
 }
 
 /* ---------- what screens and phones show ---------- */
@@ -699,7 +702,7 @@ function banner(p){
   const c=p.club?CLUB[p.club]:null;
   const lie=surf(p.ball.x,p.ball.y),w=hole.wind,calm=!T.wind||w.mph<2;
   return{title:fly?`${p.name} swings`:replay?'Instant replay':`${p.name} is up`,color:p.color,
-    sub:`${c?c.n:S.phase==='turn'?'Picking a club':''} · Stroke ${p.strokes+(S.phase==='turn'?1:0)} · Par ${hole.par}`,
+    sub:[c?c.n:S.phase==='turn'?'Picking a club':'',`Stroke ${p.strokes+(S.phase==='turn'?1:0)}`].filter(Boolean).join(' · '),
     // Big tiles: the first thing players look at before swinging.
     stats:[{l:'To pin',v:`${yds(p.ball)} yds`},{l:'Lie',v:lie[0].toUpperCase()+lie.slice(1),w:lie==='rough'||lie==='sand'},
       {l:'Wind',v:calm?'Calm':`${w.mph} mph`,arrow:calm?null:w.a}],
@@ -734,7 +737,7 @@ function phoneView(id){
     }
     if(st==='show')return{t:'Here’s the hole…',s:'Look at the big screen. Next: place a hazard!'};
     if(st==='reveal')return{t:'Here comes the hole…',s:'Watch the big screen.'};
-    const pl=id&&build.place.get(id);
+    const pl=id&&(build.place.get(id)||(players.has(id)?{type:null,x:null}:null));
     if(!pl)return{t:`Building hole ${holeNo}`,s:'Watch the big screen.'};
     if(pl.locked)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
     if(!pl.type)return{t:'Add a hazard',s:`${secs}s left`,a:true,chT:'Pick your hazard',ch:HAZ_OPTS()};
@@ -772,6 +775,7 @@ return{
   W,H,render,update,newPlayer,pickNext,onTurn,onInput,
   teeOff,newRound,resetRound,regenerate,onSetupInput,sharedMap:mapOps,
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>build?`Hole ${holeNo}/${HOLES} · building…`:`Hole ${holeNo}/${HOLES} · Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`,
+  barInfo:()=>({t:`Hole ${holeNo}`,s:build?'Building…':`Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`}),
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}`,done:p.holed}),
   banner,focus,scores,phoneView,
   _debug:{get build(){return build},get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}

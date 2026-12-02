@@ -30,7 +30,6 @@
 
 <header id="hud">
   <div class="logo">Pocket<span>Tee</span></div>
-  <div class="hole" id="holeLbl"></div>
   <div id="chips"></div>
   <button class="alt sm" id="bMenu" aria-expanded="false" aria-controls="menu">Menu</button>
   <div class="joincode">Join code <b id="hudCode">----</b></div>
@@ -67,7 +66,11 @@
   <div id="tunes"></div>
   <button class="alt sm" id="mDefaults" style="margin-top:10px">Reset tuning to defaults</button>
 </aside>
-<div id="banner"><div class="big" id="bnTitle"></div><div class="note" id="bnSub"></div><div class="bn-stats" id="bnStats"></div><div class="meter"><i id="bnMeter"></i></div></div>
+<!-- Bottom bar on the big screen: hole info, whose turn, shot tiles. The course is sized to sit above it. -->
+<div id="banner"><div class="meter"><i id="bnMeter"></i></div>
+  <div class="bn-hole"><b id="bnHole"></b><span id="bnHoleSub"></span></div>
+  <div class="bn-who"><div class="big" id="bnTitle"></div><div class="note" id="bnSub"></div></div>
+  <div class="bn-stats" id="bnStats"></div></div>
 <div id="toast"></div>
 <div id="lpad" class="lctl"></div>
 

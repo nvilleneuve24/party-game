@@ -40,24 +40,31 @@ input{font:800 22px Barlow,sans-serif;min-height:52px;padding:0 14px;border-radi
 .chip.done{opacity:.55}
 .dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff}
 .joincode{font-weight:700;color:var(--dim);white-space:nowrap}.joincode b{font-family:Bungee,sans-serif;color:#fff;font-size:22px;letter-spacing:.12em;font-weight:400}
-#banner{position:fixed;left:12px;bottom:12px;display:none;background:rgba(9,11,8,.9);border:1px solid var(--line);border-radius:16px;padding:14px 18px;z-index:2;max-width:min(640px,calc(100% - 24px))}
-#banner.on{display:block}
-#banner .big{font-size:26px}
-#banner .note{font-size:15px;font-weight:700}
+/* bottom bar: hole | whose turn | shot tiles. Fixed under the course (resize() leaves room for it). */
+#banner{position:fixed;left:0;right:0;bottom:0;display:none;align-items:center;gap:clamp(12px,2vw,28px);background:#090b08;border-top:1px solid var(--line);padding:10px max(2vw,12px);z-index:2;min-height:92px}
+#banner.on{display:flex}
+#banner .big{font-size:clamp(20px,2vw,28px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#banner .note{font-size:15px;font-weight:700;white-space:nowrap}
+.bn-hole{display:flex;flex-direction:column;line-height:1.1;padding-right:clamp(12px,2vw,28px);border-right:1px solid var(--line);white-space:nowrap}
+.bn-hole b{font:400 clamp(20px,2vw,28px) Bungee,sans-serif}
+.bn-hole span{color:var(--dim);font-weight:700;font-size:15px;margin-top:3px}
+.bn-who{flex:1;min-width:0}
 /* big shot tiles on the big screen: to pin / lie / wind */
-.bn-stats{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
-.bn-stat{background:#161a15;border:1px solid var(--line);border-radius:12px;padding:8px 14px;min-width:118px;line-height:1.1}
+.bn-stats{display:flex;gap:10px;flex:none}
+.bn-stat{background:#161a15;border:1px solid var(--line);border-radius:12px;padding:6px 14px;min-width:110px;line-height:1.1}
 .bn-stat small{display:block;font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .bn-stat b{display:flex;align-items:center;gap:8px;font:400 clamp(22px,2.3vw,32px) Bungee,sans-serif;margin-top:4px;white-space:nowrap}
 .bn-stat.w b{color:#ffb35c}
 .bn-stat .arr{display:inline-block;font-family:Barlow,sans-serif;font-weight:800}
 .meter{height:10px;border-radius:6px;background:#2a2f27;margin-top:8px;overflow:hidden;width:220px;max-width:100%}
+/* in the bar the swing meter is a thin strip along its top edge */
+#banner .meter{position:absolute;left:0;right:0;top:-1px;height:5px;width:auto;max-width:none;margin:0;border-radius:0;background:transparent}
 .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8fe36b,#ffd23f 70%,var(--red));transition:width .3s}
 #lobbycode{font-size:clamp(54px,12vw,96px);letter-spacing:.12em;color:#fff;margin:6px 0 4px}
 #lobbylist{display:flex;gap:8px;flex-wrap:wrap;min-height:40px}
 #toast{position:fixed;left:50%;top:46%;transform:translate(-50%,-50%) scale(.8);font-family:Bungee,sans-serif;font-size:clamp(34px,7vw,72px);color:#fff;text-shadow:0 4px 0 #000,0 0 30px rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:5;text-align:center;white-space:nowrap}
 #toast.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
-#lpad{position:fixed;right:max(2vw,12px);bottom:max(2vh,12px);width:250px;height:min(470px,calc(100% - 90px));display:none;z-index:3;background:rgba(9,11,8,.9);border:1px solid var(--line);border-radius:18px;padding:10px}
+#lpad{position:fixed;right:max(2vw,12px);bottom:100px;width:250px;height:min(470px,calc(100% - 180px));display:none;z-index:3;background:rgba(9,11,8,.9);border:1px solid var(--line);border-radius:18px;padding:10px}
 #lpad.on{display:flex}
 #lpad .ctl{gap:8px}#lpad .stats{display:none!important}#lpad .chList button{min-height:56px;font-size:16px;padding:0 10px 0 14px}#lpad .chList .sk{width:96px;height:36px}#lpad .chList{gap:14px}#lpad .sel .selTxt{font-size:15px}#lpad .sel .sk{display:none}#lpad .aim{grid-template-columns:44px 1fr 44px;font-size:13px}#lpad .aim button{min-height:40px}#lpad .feed{font-size:13px}
 #scores table{width:100%;border-collapse:collapse;margin:14px 0 18px;font-weight:700}

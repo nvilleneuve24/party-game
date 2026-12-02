@@ -31,7 +31,7 @@ $('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textConten
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
 function resize(){dpr=Math.min(2,devicePixelRatio||1);cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;
-  const top=mode==='host'?$('#hud').offsetHeight:0,ah=innerHeight-top;
+  const top=mode==='host'?$('#hud').offsetHeight:0,bot=mode==='host'?$('#banner').offsetHeight:0,ah=innerHeight-top-bot;
   sc=Math.min(innerWidth/game.W,ah/game.H)*.97;ox=(innerWidth-game.W*sc)/2;oy=top+(ah-game.H*sc)/2;}
 addEventListener('resize',resize);
 function render(){
@@ -41,7 +41,7 @@ function render(){
   game.render(ctx);
 }
 let last=performance.now();
-function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();if(mode==='host')placeBanner();requestAnimationFrame(loop)}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();requestAnimationFrame(loop)}
 
 /* ---------- players, the ★ Host, turns ---------- */
 function addPlayer(id,name){
@@ -94,7 +94,6 @@ function chips(){
   const lead=leaderId();
   $('#chips').innerHTML=[...players.entries()].map(([id,p])=>{const c=game.chip(p);
     return`<span class="chip${id===turn?' turn':''}${c.done?' done':''}${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)} · ${p.away?'away':esc(c.text)}</span>`}).join('');
-  $('#holeLbl').textContent=game.hudLabel();
 }
 function lobbyList(){
   const lead=leaderId();
@@ -102,8 +101,11 @@ function lobbyList(){
   $('#bTee').disabled=!players.size;
 }
 function updateBanner(){
-  const p=players.get(turn);if(!p||mode!=='host'){$('#banner').classList.remove('on');return}
-  const b=game.banner(p);$('#banner').classList.add('on');
+  if(mode!=='host')return;
+  // The bar is always there on the big screen (so the course never jumps); between turns it shows just the hole.
+  const el=$('#banner'),h0=el.offsetHeight;el.classList.add('on');
+  const hi=game.barInfo?game.barInfo():{t:game.hudLabel(),s:''};$('#bnHole').textContent=hi.t;$('#bnHoleSub').textContent=hi.s;
+  const p=players.get(turn),b=p?game.banner(p):{title:'',sub:'',color:'',stats:null};
   $('#bnTitle').textContent=b.title;$('#bnTitle').style.color=b.color;
   $('#bnSub').textContent=b.sub;
   $('#bnMeter').style.width=`${Math.round((b.meter||0)*100)}%`;
@@ -112,20 +114,7 @@ function updateBanner(){
     const l=document.createElement('small'),v=document.createElement('b');l.textContent=t.l;v.textContent=t.v;
     if(t.arrow!=null){const a=document.createElement('span');a.className='arr';a.textContent='→';a.style.transform=`rotate(${+t.arrow}rad)`;v.append(a)}
     d.append(l,v);box.appendChild(d)}
-  placeBanner(true);
-}
-// Keep the panel in a corner that isn't covering the ball, the pin or the aim line.
-let bCorner='bl',bCheck=0;
-function placeBanner(force){
-  const el=$('#banner');if(!el.classList.contains('on')||!game.focus)return;
-  const now=performance.now();if(!force&&now-bCheck<400)return;bCheck=now;
-  const w=el.offsetWidth+24,h=el.offsetHeight+24,top=$('#hud').offsetHeight+12,W=innerWidth,H=innerHeight;
-  const pts=game.focus().map(p=>({x:p.x*sc+ox,y:p.y*sc+oy}));
-  const rect={bl:[0,H-h],br:[W-w,H-h],tl:[0,top-12],tr:[W-w,top-12]};
-  const hits=c=>{const [x,y]=rect[c];return pts.filter(p=>p.x>x&&p.x<x+w&&p.y>y&&p.y<y+h).length};
-  if(hits(bCorner)){let best=bCorner;for(const c of ['bl','br','tl','tr'])if(hits(c)<hits(best))best=c;bCorner=best}
-  const s=el.style;s.left=bCorner[1]==='l'?'12px':'auto';s.right=bCorner[1]==='r'?'12px':'auto';
-  s.bottom=bCorner[0]==='b'?'12px':'auto';s.top=bCorner[0]==='t'?`${top}px`:'auto';
+  if(el.offsetHeight!==h0)resize();
 }
 let tt;function toast(m){const e=$('#toast');e.textContent=m;e.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('on'),1100)}
 function showScores(){
@@ -133,7 +122,7 @@ function showScores(){
   $('#scoreTitle').textContent=s.title;$('#scoreSub').textContent=s.sub||'';$('#bNext').textContent=s.next||'Next';
   $('#scoreHead').innerHTML='<th>Player</th>'+s.cols.map(c=>`<th class="n">${esc(c)}</th>`).join('');
   $('#scoreBody').innerHTML=s.rows.map(r=>`<tr><td><span class="row" style="gap:8px"><span class="dot" style="background:${r.color}"></span>${esc(r.name)}</span></td>${r.vals.map(v=>`<td class="n">${esc(v)}</td>`).join('')}</tr>`).join('');
-  $('#scores').classList.add('on');$('#banner').classList.remove('on');
+  $('#scores').classList.add('on');updateBanner();
 }
 
 /* ---------- host: publish state ---------- */
@@ -159,7 +148,7 @@ function push(){
     menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 async function startHost(){
-  mode='host';$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();resize();
+  mode='host';keepAwake();$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();updateBanner();resize();
   const L='BCDFGHJKLMNPQRSTVWXZ';code=Array.from({length:4},()=>L[Math.floor(Math.random()*L.length)]).join('');
   $('#lobbycode').textContent=$('#hudCode').textContent=code;
   if(!room){$('#lobbyErr').textContent='Phones can’t connect in this view. You can still play on this screen.';return}
@@ -496,12 +485,17 @@ async function connect(){
 // Watchdog: if the big screen goes quiet (phone slept, connection died), reconnect by itself.
 setInterval(()=>{if(mode!=='phone')return;phoneRender();
   if(!connecting&&Date.now()-lastHostAt>7000&&Date.now()-lastConnect>8000)connect()},1500);
+// Keep the screen from going to sleep while playing (Screen Wake Lock: iPhone iOS 16.4+, Android Chrome, desktop
+// Chrome/Safari). The browser drops it whenever the tab is hidden, so it's asked for again on return.
+let wake=null;
+async function keepAwake(){try{if('wakeLock' in navigator&&!document.hidden&&(!wake||wake.released))wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode!=='start')keepAwake()});
 document.addEventListener('visibilitychange',()=>{if(mode==='phone'&&!document.hidden)setTimeout(()=>{if(Date.now()-lastHostAt>2500)connect()},1500)});
 async function join(c,n){
   code=c;pName=n.slice(0,12);mode='phone';$('#pme').textContent=pName;
   $('#start').classList.remove('on');$('#phone').classList.add('on');
   try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
-  await connect();
+  keepAwake();await connect();
 }
 $('#bJoin').onclick=()=>{$('#choose').hidden=true;$('#joinForm').hidden=false;$('#code').focus()};
 $('#bBack').onclick=()=>{$('#choose').hidden=false;$('#joinForm').hidden=true};
