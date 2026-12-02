@@ -97,6 +97,10 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .stat small{display:block;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
 .stat b{display:block;font:400 clamp(17px,5vw,22px) Bungee,sans-serif;margin-top:3px;white-space:nowrap}
 .stat.w b{color:#ffb35c}
+.mapBox{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 0 0 2px var(--line);touch-action:none}
+.mapBox canvas{display:block;width:100%}
+#psub.warn{color:#ffb3ad}
+.chT:empty{display:none}
 .chT{font-size:13px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:2px 0 8px}
 .chList{display:grid;gap:12px}
 .chList button{position:relative;min-height:64px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:22px;padding:0 16px 0 20px}

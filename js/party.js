@@ -150,12 +150,12 @@ function push(){
   if(mode!=='host')return;
   const lead=leaderId(),pv={};
   for(const id of players.keys())if(id!=='local')pv[id]=decorate(game.phoneView(id),id,lead);
-  if(localCtl&&players.has('local'))localCtl.update(game.phoneView('local'),game.layoutOpts());
+  if(localCtl&&players.has('local'))localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap());
   if(!rr)return;
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
-    pv,dv:decorate(game.phoneView(null),null,lead),
+    pv,dv:decorate(game.phoneView(null),null,lead),map:game.sharedMap?game.sharedMap():null,
     menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 async function startHost(){
@@ -270,10 +270,37 @@ function sketch(sk){
 }
 /* Controller: club choices → distance meter + aim + swipe pad. Your swipe stays drawn until your next turn,
    showing the pull-down (dim), the flick (coloured by power) and a dashed straight line to compare the bend. */
-function Controller(root,send,{phone=false}={}){
+function Controller(root,send,{phone=false,me=()=>null}={}){
   root.appendChild($('#ctlTpl').content.cloneNode(true));
   const q=s=>root.querySelector(s),pad=q('.pad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
   let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',stKey='',selKey='',holdT=null;
+  // Map (placing things on the course): the host sends simple shapes; a tap sends world coordinates back.
+  let shared=null,pendTap=null;
+  const mb=q('.mapBox'),mc=mb.querySelector('canvas'),mg=mc.getContext('2d');
+  function drawMap(){
+    if(mb.hidden||!shared)return;const M=shared,w=mb.clientWidth,h=w*M.h/M.w,d=Math.min(2,devicePixelRatio||1);
+    if(mc.width!==Math.round(w*d)){mc.width=Math.round(w*d);mc.height=Math.round(h*d)}mc.style.height=h+'px';
+    const s=w/M.w;mg.setTransform(d*s,0,0,d*s,0,0);mg.lineCap=mg.lineJoin='round';
+    const path=pts=>{mg.beginPath();pts.forEach((p,i)=>i?mg.lineTo(+p[0],+p[1]):mg.moveTo(+p[0],+p[1]))};
+    let mine=null;
+    for(const o of M.ops||[]){
+      if(o.k==='fill'){mg.fillStyle=o.c;mg.fillRect(0,0,M.w,M.h)}
+      else if(o.k==='line'){path(o.pts||[]);mg.strokeStyle=o.c;mg.lineWidth=+o.w;mg.stroke()}
+      else if(o.k==='poly'){path(o.pts||[]);mg.closePath();mg.fillStyle=o.c;mg.fill()}
+      else if(o.k==='circle'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.fillStyle=o.c;mg.fill()}
+      else if(o.k==='ring'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.setLineDash([10,10]);mg.strokeStyle=o.c;mg.lineWidth=4;mg.stroke();mg.setLineDash([])}
+      else if(o.k==='mark'){if(o.id===me()){mine=o;continue}mark(o.x,o.y,o.c,o.sym,13/s*.9)}
+    }
+    const own=pendTap||mine;if(own)mark(own.x,own.y,own.c||'#fff',own.sym||'',18/s*.9,true);
+  }
+  function mark(x,y,c,sym,r,own){
+    mg.beginPath();mg.arc(+x,+y,r,0,7);mg.fillStyle=c;mg.fill();mg.lineWidth=r*.28;mg.strokeStyle=own?'#fff':'rgba(0,0,0,.6)';mg.stroke();
+    mg.fillStyle='#111';mg.font=`800 ${r*1.1}px Barlow,sans-serif`;mg.textAlign='center';mg.textBaseline='middle';mg.fillText(String(sym||'').slice(0,2),+x,+y+r*.05);mg.textBaseline='alphabetic';
+  }
+  mc.addEventListener('pointerdown',e=>{if(!shared||mb.hidden)return;e.preventDefault();const r=mc.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*shared.w,y=(e.clientY-r.top)/r.height*shared.h;
+    const prev=(shared.ops||[]).find(o=>o.k==='mark'&&o.id===me());pendTap={x,y,c:prev?prev.c:'#fff',sym:prev?prev.sym:'',t:Date.now()};drawMap();
+    send({input:{id:uid(),kind:'tap',x:Math.round(x),y:Math.round(y)}})});
+  new ResizeObserver(()=>drawMap()).observe(mb);
   // A club tap shows straight away (pendSel) while the host confirms; null = a pending "Change".
   let pendSel,pendInfo=null,pendT=0;
   const setAim=v=>{aim=clamp(v,-45,45);q('.aimLbl').textContent=aim===0?'Aim: at the pin':`Aim: ${Math.abs(aim)}° ${aim<0?'left':'right'}`;send({aim})};
@@ -330,8 +357,9 @@ function Controller(root,send,{phone=false}={}){
     send({input:{id:uid(),kind:'swing',...s}});
   });
   pad.addEventListener('pointercancel',()=>{live=null;draw()});
-  function update(v,o){
-    v=v||{};view=v;opts=o||{};
+  function update(v,o,sh){
+    v=v||{};view=v;opts=o||{};shared=sh||null;
+    if(pendTap&&(Date.now()-pendTap.t>2500||((shared&&shared.ops)||[]).some(m=>m.k==='mark'&&m.id===me()&&Math.hypot(m.x-pendTap.x,m.y-pendTap.y)<3)))pendTap=null;
     if(pendSel!==undefined){if(!v.a||v.sel===pendSel||Date.now()>pendT)pendSel=undefined;
       else v={...v,sel:pendSel,...(pendSel?{selTxt:pendInfo.t,selSk:pendInfo.sk}:{})}}
     const was=active;active=!!v.a;
@@ -342,6 +370,7 @@ function Controller(root,send,{phone=false}={}){
     const stats=q('.stats'),sk=JSON.stringify(active&&v.stats||null);stats.hidden=!(active&&Array.isArray(v.stats));
     if(sk!==stKey){stKey=sk;stats.innerHTML='';for(const t of (active&&v.stats)||[]){const d=document.createElement('div');d.className='stat'+(t.w?' w':'');
       const l=document.createElement('small'),b=document.createElement('b');l.textContent=t.l;b.textContent=t.v;d.append(l,b);stats.appendChild(d)}}
+    mb.hidden=!(active&&v.map&&shared);drawMap();
     const ch=q('.choices');ch.hidden=!choosing;
     if(choosing){const key=JSON.stringify(v.ch)+v.chT;if(key!==chKey){chKey=key;q('.chT').textContent=v.chT||'';const list=q('.chList');list.innerHTML='';
       for(const c of v.ch){const b=document.createElement('button');if(c.rec)b.className='rec';
@@ -374,7 +403,7 @@ function Controller(root,send,{phone=false}={}){
 }
 // The on-screen player ("Couch") uses the same controller, wired straight into the game.
 const localCtl=Controller($('#lpad'),m=>{const p=players.get('local');if(!p)return;
-  if(typeof m.aim==='number')p.aim=m.aim;if(m.input)handleInput('local',m.input);push()});
+  if(typeof m.aim==='number')p.aim=m.aim;if(m.input)handleInput('local',m.input);push()},{me:()=>'local'});
 
 function watchConn(el){
   let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected|Reconnecting/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
@@ -388,7 +417,7 @@ let pAim=0,lastRound='',pName='',lastHostSt=null,lastHostAt=0,connecting=false,l
 const pctl=Controller($('#pctl'),m=>{if(!rr)return;
   if(typeof m.aim==='number'){pAim=m.aim;rr.presence({aim:pAim}).catch(()=>{})}
   if(m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='Swing didn’t send. Try again.'});
-},{phone:true});
+},{phone:true,me:()=>pid});
 const sendCmd=(c,extra)=>rr&&rr.presence({cmd:{id:uid(),c,...extra}}).catch(()=>{});
 function phoneRender(){
   if(!rr)return;const pe=rr.peers();
@@ -404,7 +433,7 @@ function phoneRender(){
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · Code ${code}`;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  pctl.update(v,st.lo);
+  pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
   // ★ Host controls
   const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
