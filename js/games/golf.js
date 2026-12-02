@@ -514,6 +514,35 @@ function placeErr(type,x,y){
   if(h.island&&dg<h.island+20)return'Too close to the island green.';
   return'';
 }
+// The exact shape a hazard will have, made the moment you tap, so previews (phones + big screen) match the real thing.
+function hazShape(type,x,y){
+  const h=hole,k=h.k,sz=build&&build.place.size>=5?.8:1;
+  if(type==='tree')return{type,x,y,r:34*k*sz};
+  if(type==='bunker'){const r=30*k*sz;return{type,x,y,b:blob(x,y,r*1.45,r*.9,[.2,.1,.04])}}
+  if(type==='pond')return{type,x,y,b:blob(x,y,64*k*sz,46*k*sz,[.14,.12,.05])};
+  // Stream: straight across the hole at that spot, square to the fairway.
+  let best=null;for(let s=0;s<h.L;s+=6){const q=along(h.pts,s),d=Math.hypot(q.x-x,q.y-y);if(!best||d<best.d)best={q,d}}
+  const q=best.q,span=h.fw/2+h.rough+40,ph=rnd(0,6.28),P=[];
+  for(let i=-14;i<=14;i++){const u=i/14*span,w=Math.sin(i*.55+ph)*14;P.push({x:x+q.n.x*u+q.t.x*w,y:y+q.n.y*u+q.t.y*w})}
+  return{type,x,y,st:{pts:P,w:18*Math.max(k,.8)*sz}};
+}
+// Do two shapes touch (allowing a small gap)? A shape is a blob {b}, a stream {st}, or a circle {x,y,r}.
+function touches(A,B,gap=8){
+  const near=(S,p,extra)=>S.b?(inBlob(S.b,p.x,p.y)||S.b.pts.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<extra))
+    :S.st?polyDist(S.st.pts,p)<S.st.w/2+extra:Math.hypot(S.x-p.x,S.y-p.y)<S.r+extra;
+  const circ=S=>!S.b&&!S.st;
+  if(circ(A))return near(B,A,A.r+gap);
+  if(circ(B))return near(A,B,B.r+gap);
+  const pts=S=>S.b?S.b.pts:S.st.pts;
+  return pts(A).some(p=>near(B,p,gap))||pts(B).some(p=>near(A,p,gap));
+}
+// Hazards can sit close together but never overlap water or another player's hazard.
+function overlapErr(id,sh){
+  if(hole.waters.some(w=>touches(sh,{b:w}))||hole.streams.some(st=>touches(sh,{st})))return'That’s on top of the water. Move it over a bit.';
+  for(const [oid,o] of build.place){if(oid===id||!o.shape)continue;
+    if(touches(sh,o.shape)){const p=players.get(oid);return`Too close to ${p?p.name+'’s':'another'} ${HAZ[o.type].t.toLowerCase()}. Move it over a bit.`}}
+  return'';
+}
 function onSetupInput(id,m){
   if(!build||!m)return;
   if(build.stage==='shape'){
@@ -524,11 +553,13 @@ function onSetupInput(id,m){
   if(build.stage!=='place')return;
   const pl=build.place.get(id);if(!pl||pl.locked)return;
   if(m.kind==='choose'){
-    if(m.v==='back'){pl.type=null;pl.x=pl.y=null;pl.err=''}
+    if(m.v==='back'){pl.type=null;pl.x=pl.y=null;pl.shape=null;pl.err=''}
     else if(m.v==='lock'){if(pl.x!=null)pl.locked=true}
-    else if(HAZ[m.v]){pl.type=m.v;pl.x=pl.y=null;pl.err=''}
+    else if(HAZ[m.v]){pl.type=m.v;pl.x=pl.y=null;pl.shape=null;pl.err=''}
   }else if(m.kind==='tap'&&pl.type){
-    const x=+m.x,y=+m.y,e=placeErr(pl.type,x,y);pl.err=e;if(!e){pl.x=x;pl.y=y}
+    const x=+m.x,y=+m.y;let e=placeErr(pl.type,x,y),sh=null;
+    if(!e){sh=hazShape(pl.type,x,y);e=overlapErr(id,sh)}
+    pl.err=e;if(!e){pl.x=x;pl.y=y;pl.shape=sh}
   }else return;
   S.sfx('tap');if([...build.place.values()].every(p=>p.locked))build.until=Math.min(build.until,Date.now()+600);S.push();
 }
@@ -538,8 +569,9 @@ function pickTxt(r){
   return THEMES[r.v].n;
 }
 // A random legal spot (for anyone who ran out of time).
-function randomSpot(type){
-  for(let i=0;i<60;i++){const q=along(hole.pts,hole.L*rnd(.2,.85)),o=rnd(-1,1)*(hole.fw/2+hole.rough*.4),x=q.x+q.n.x*o,y=q.y+q.n.y*o;if(!placeErr(type,x,y))return{x,y}}
+function randomSpot(id,type){
+  for(let i=0;i<80;i++){const q=along(hole.pts,hole.L*rnd(.2,.85)),o=rnd(-1,1)*(hole.fw/2+hole.rough*.4),x=q.x+q.n.x*o,y=q.y+q.n.y*o;
+    if(placeErr(type,x,y))continue;const sh=hazShape(type,x,y);if(!overlapErr(id,sh))return sh}
   return null;
 }
 function buildTick(){
@@ -555,23 +587,21 @@ function buildTick(){
     build.stage='show';build.until=now+SHOW_MS;S.sfx('jingle');S.push();
   }else if(build.stage==='show'){build.stage='place';build.until=now+PLACE_SECS*1000;S.sfx('turn');S.push()}
   else if(build.stage==='place'){
-    for(const pl of build.place.values()){if(!pl.type)pl.type=pick(Object.keys(HAZ));if(pl.x==null){const q=randomSpot(pl.type);if(q){pl.x=q.x;pl.y=q.y}}pl.locked=true}
+    for(const [id,pl] of build.place){if(!pl.type)pl.type=pick(Object.keys(HAZ));if(!pl.shape){const sh=randomSpot(id,pl.type);if(sh){pl.x=sh.x;pl.y=sh.y;pl.shape=sh}}pl.locked=true}
     realizeHazards();build.stage='reveal';build.until=now+REVEAL_MS;S.sfx('jingle');S.push();
   }else finishBuild();
 }
-// Turn placements into real hazards. With 5+ players they're a bit smaller so the hole stays playable.
+// Turn placements into real hazards (the exact shapes previewed). Plain bunkers/trees already on the hole
+// that a new hazard covers are cleared away; players' own hazards never overlap (checked when placed).
 function realizeHazards(){
-  const h=hole,k=h.k,sz=build.place.size>=5?.8:1;
-  for(const pl of build.place.values()){if(pl.x==null)continue;const {x,y}=pl;
-    if(pl.type==='tree'){h.trees=h.trees.filter(t=>t.dark||Math.hypot(t.x-x,t.y-y)>t.r+34*k);h.trees.push({x,y,r:34*k*sz,h:70,s:rnd(0,6.28),dark:false})}
-    else if(pl.type==='bunker'){const r=30*k*sz;h.sand.push(blob(x,y,r*1.45,r*.9,[.2,.1,.04]))}
-    else if(pl.type==='pond'){const b=blob(x,y,64*k*sz,46*k*sz,[.14,.12,.05]);h.waters.push(b);h.trees=h.trees.filter(t=>t.dark||!inBlob(b,t.x,t.y));h.sand=h.sand.filter(o=>Math.hypot(o.x-b.x,o.y-b.y)>blobR(o)+blobR(b)*.6)}
-    else if(pl.type==='stream'){
-      // Runs straight across the hole at that spot, square to the fairway.
-      let best=null;for(let s=0;s<h.L;s+=6){const q=along(h.pts,s),d=Math.hypot(q.x-x,q.y-y);if(!best||d<best.d)best={q,d}}
-      const q=best.q,span=h.fw/2+h.rough+40,ph=rnd(0,6.28),P=[];
-      for(let i=-14;i<=14;i++){const u=i/14*span,w=Math.sin(i*.55+ph)*14;P.push({x:x+q.n.x*u+q.t.x*w,y:y+q.n.y*u+q.t.y*w})}
-      h.streams.push({pts:P,w:18*Math.max(k,.8)*sz})}}
+  const h=hole;
+  for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
+    h.sand=h.sand.filter(o=>o.player||!touches(sh,{b:o},2));
+    h.trees=h.trees.filter(t=>t.dark||t.player||!touches(sh,{x:t.x,y:t.y,r:t.r},2));
+    if(sh.type==='tree')h.trees.push({x:sh.x,y:sh.y,r:sh.r,h:70,s:rnd(0,6.28),dark:false,player:true});
+    else if(sh.type==='bunker'){sh.b.player=true;h.sand.push(sh.b)}
+    else if(sh.type==='pond')h.waters.push(sh.b);
+    else h.streams.push(sh.st)}
   h.art=null;
 }
 function finishBuild(){
@@ -595,7 +625,13 @@ function mapOps(){
   ops.push({k:'circle',x:R(h.tee.x),y:R(h.tee.y),r:14,c:'#9ee07f'},{k:'circle',x:R(h.cup.x),y:R(h.cup.y),r:6,c:'#111'});
   // no-go rings round the tee and green
   ops.push({k:'ring',x:R(h.tee.x),y:R(h.tee.y),r:90,c:'#ff6b5f'},{k:'ring',x:R(h.gc.x),y:R(h.gc.y),r:R(h.gR+30),c:'#ff6b5f'});
-  if(build.stage==='place')for(const [id,pl] of build.place){const p=players.get(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
+  if(build.stage==='place'){
+    for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
+      if(sh.b)ops.push({k:'poly',pts:poly(sh.b),c:sh.type==='pond'?'#2f8fd2':'#ead79f'});
+      else if(sh.st)ops.push({k:'line',pts:line(sh.st.pts),w:R(sh.st.w),c:'#2f8fd2'});
+      else ops.push({k:'circle',x:R(sh.x),y:R(sh.y),r:R(sh.r),c:'#2f7d34'})}
+    for(const [id,pl] of build.place){const p=players.get(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
+  }
   return{w:W,h:H,ops};
 }
 // Big screen while building.
@@ -622,11 +658,10 @@ function drawBuild(){
   if(st==='place'){
     // Live previews of everyone's hazards on the real hole.
     for(const [id,pl] of build.place){const p=players.get(id);if(!p||pl.x==null)continue;
-      ctx.globalAlpha=.55;
-      if(pl.type==='pond'){ctx.beginPath();ctx.ellipse(pl.x,pl.y,64*hole.k,46*hole.k,0,0,7);ctx.fillStyle='#2f8fd2';ctx.fill()}
-      else if(pl.type==='bunker'){ctx.beginPath();ctx.ellipse(pl.x,pl.y,44*hole.k,27*hole.k,0,0,7);ctx.fillStyle='#ead79f';ctx.fill()}
-      else if(pl.type==='tree'){circle(pl.x,pl.y,34*hole.k,'#2f7d34')}
-      else{ctx.fillStyle='#2f8fd2';ctx.fillRect(pl.x-9,pl.y-60,18,120)}
+      const sh=pl.shape;ctx.globalAlpha=.75;
+      if(sh&&sh.b){blobPath(sh.b);ctx.fillStyle=sh.type==='pond'?'#2f8fd2':'#ead79f';ctx.fill()}
+      else if(sh&&sh.st){ctx.beginPath();sh.st.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.strokeStyle='#2f8fd2';ctx.lineWidth=sh.st.w;ctx.lineCap=ctx.lineJoin='round';ctx.stroke()}
+      else if(sh){drawTree({x:sh.x,y:sh.y,r:sh.r,s:0,dark:false})}
       ctx.globalAlpha=1;ctx.strokeStyle=p.color;ctx.lineWidth=4;ctx.beginPath();ctx.arc(pl.x,pl.y,16,0,7);ctx.stroke();
       ctx.font='800 14px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText(p.name,pl.x,pl.y-24);ctx.fillStyle='#fff';ctx.fillText(p.name,pl.x,pl.y-24)}
     const names=[...build.place].map(([id,pl])=>{const p=players.get(id);return p?`${p.name}${pl.locked?' ✓':''}`:''}).filter(Boolean).join('   ');

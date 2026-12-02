@@ -289,11 +289,15 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
       else if(o.k==='poly'){path(o.pts||[]);mg.closePath();mg.fillStyle=o.c;mg.fill()}
       else if(o.k==='circle'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.fillStyle=o.c;mg.fill()}
       else if(o.k==='ring'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.setLineDash([10,10]);mg.strokeStyle=o.c;mg.lineWidth=4;mg.stroke();mg.setLineDash([])}
-      else if(o.k==='mark'){if(o.id===me()){mine=o;continue}mark(o.x,o.y,o.c,o.sym,13/s*.9)}
+      else if(o.k==='mark'){if(o.id===me()){mine=o;continue}mark(o.x,o.y,o.c,o.sym,8/s)}
     }
-    const own=pendTap||mine;if(own)mark(own.x,own.y,own.c||'#fff',own.sym||'',18/s*.9,true);
+    const own=pendTap||mine;if(own)mark(own.x,own.y,own.c||'#fff',own.sym||'',10/s,true);
   }
+  // A map pin: small dot on the spot, the badge floating above on a stem so the shape underneath stays visible.
   function mark(x,y,c,sym,r,own){
+    x=+x;const y0=+y;y=y0-r*2.6;
+    mg.beginPath();mg.arc(x,y0,r*.32,0,7);mg.fillStyle='#fff';mg.fill();
+    mg.beginPath();mg.moveTo(x,y0);mg.lineTo(x,y+r);mg.strokeStyle='#fff';mg.lineWidth=r*.22;mg.stroke();
     mg.beginPath();mg.arc(+x,+y,r,0,7);mg.fillStyle=c;mg.fill();mg.lineWidth=r*.28;mg.strokeStyle=own?'#fff':'rgba(0,0,0,.6)';mg.stroke();
     mg.fillStyle='#111';mg.font=`800 ${r*1.1}px Barlow,sans-serif`;mg.textAlign='center';mg.textBaseline='middle';mg.fillText(String(sym||'').slice(0,2),+x,+y+r*.05);mg.textBaseline='alphabetic';
   }
