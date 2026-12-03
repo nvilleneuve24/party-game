@@ -44,10 +44,15 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 - **Phone scoreboard:** host sends `st.sc` (from `game.scores()`: cols + rows {n,c,v}); phones show it inline between holes (`#pScoreInline`, phase done; the swing pad is hidden then) and behind a Scores button in the top bar any time (`#pscores` sheet). Built with textContent.
 - Hazard placement never covers the tee or green, keeps clear of other hazards, widens its search / clears a plain bunker / moves zone rather than dropping a player's pick (3000-hole check: 1500/1500 ponds, 1499/1500 streams).
 - **Course layout (console-golf style):** fairway → rough band (`ROUGH`=70 units each side, and around the green) → dark out-of-bounds everywhere else, full of dark "forest" trees. Cutting a dogleg = flying over OOB. Water is placed on/beside the fairway. Ground is painted once per hole into an off-screen picture (`hole.art`). 3–8 trees in play in the rough. **Trees have height** (decided with Nolan 2026-12-02: stay top-down 2D, fake the height): course trees `TREE_H`=45, player "big tree" `BIG_TREE_H`=58, OOB forest 55; a full driver peaks ≈70, so it sails over a course tree from ~60 to ~160 yds out (big tree ~100–150). A ball under the treetop either clips it (path passes the outer branches or near the top → keeps going, slowed 30–55%, nudged off line: "Through the branches") or hits the thick middle (drops almost straight down under it: "Into the tree"). Never bounces back toward the tee. Ball drawn under the leaves while inside a canopy, over them when above. Rolling balls bounce off trunks; trees you start under are ignored. Theme trees are real hazards; ones a placed hazard lands on are moved to the nearest clear rough spot, not deleted.
-- **Par scale:** par 5s use `hole.k`=0.66 (drawn "zoomed out": shots, green, putter and wind scaled so a yard means the same everywhere; fairway kept at 82% and rough full width so they stay fair). Par 3 tee at x 400–480.
+- **World size (2026-12-03):** `W`=1200 × `H`=560 (was 1000) so the course fills wide screens; par 3/4 layouts are the old ones shifted right by `OX`=100 (centred), par 5s stretch across the full width with `K5`=0.78 (avg ≈ 650 yds; robot ≈ 5.6). Avg par 3 ≈ 230 yds, par 4 ≈ 410.
+- **Par scale (older note, par 5 k now `K5`):** par 5s use `hole.k`=0.66 (drawn "zoomed out": shots, green, putter and wind scaled so a yard means the same everywhere; fairway kept at 82% and rough full width so they stay fair). Par 3 tee at x 400–480.
 - Recommended club: putter on the green or a short (≤60% of putter range) putt from the fairway; wedge if pin ≤ wedge range ×1.05; else driver.
 - Robot-golfer sim (sloppy: ±20% power, ±4° aim, perfect putting) averaged ≈ 2.9 / 5.2 / 5.5 on par 3/4/5 with wind (after the OOB-band change).
 - CSS gotcha: `[hidden]{display:none!important}` is global — without it, classes that set `display` (e.g. `.row`) silently un-hide elements (this caused the non-host "Host menu" flash).
+
+## To revisit with Nolan
+
+- **Heckle cards:** he hasn't playtested them yet (asked 2026-12-03 to revisit later): balance of Mole/Gust/Shaky, 3 calls per card, max 2 held.
 
 ## Realtime connection (important)
 

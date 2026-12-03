@@ -28,7 +28,8 @@ Games.golf=function(S){
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const rnd=(a,b)=>a+Math.random()*(b-a);
 // World size, gravity, holes per round, stroke limit before a player picks up. 2 world units = 1 yard.
-const W=1000,H=560,G=600,HOLES=9,PICKUP=10;
+// World is wider than tall to fill wide TVs/laptops (was 1000). Par 3/4 holes sit centred (OX); par 5s use the full width.
+const W=1200,H=560,G=600,HOLES=9,PICKUP=10,OX=(W-1000)/2,K5=.78;
 // Tree heights (same units as ball height). A full driver peaks at about 70 and is above 45 for the middle
 // ~60% of its flight, so it clears a course tree unless the tree is right in front of you or right where it lands.
 const TREE_H=45,BIG_TREE_H=58;
@@ -89,9 +90,9 @@ const pathLen=P=>P.slice(1).reduce((a,q,i)=>a+Math.hypot(q.x-P[i].x,q.y-P[i].y),
 // Par 3: tee moved up the map. Par 5: same map, but every full shot carries shorter (k), so it plays longer;
 // greens, bunkers and ponds are drawn "zoomed out" so a yard means the same everywhere.
 function makeHole(cfg){
-  const par=cfg.par,th=THEMES[cfg.theme]||THEMES.classic,k=par===5?.66:1;
+  const par=cfg.par,th=THEMES[cfg.theme]||THEMES.classic,k=par===5?K5:1;
   // The green: an irregular blob around gc (its centre); the cup sits somewhere on it, not always in the middle.
-  const gc={x:rnd(850,915),y:rnd(110,450)},gr=72*k;
+  const gc={x:par===5?rnd(W-150,W-90):rnd(850,915)+OX,y:rnd(110,450)},gr=72*k;
   const green=blob(gc.x,gc.y,gr*rnd(1.15,1.38),gr*rnd(.82,.98),[.16,.12,.05]),gR=blobR(green);
   // Keep the whole green, plus room around it, on screen (the screen edge counts as out of bounds).
   {const m=th.isles?105*k+15:th.island?60*k+20:40*k+12,xs=green.pts.map(q=>q.x),ys=green.pts.map(q=>q.y);
@@ -100,8 +101,9 @@ function makeHole(cfg){
   let cup=gc;for(let i=0;i<40;i++){const a=rnd(0,6.28),d=rnd(0,gr*.55),q={x:gc.x+Math.cos(a)*d,y:gc.y+Math.sin(a)*d};
     if(inBlob(green,q.x,q.y)&&[0,1,2,3,4,5,6,7].every(j=>inBlob(green,q.x+Math.cos(j*.785)*16,q.y+Math.sin(j*.785)*16))){cup=q;break}}
   let tee,pts;
-  if(par===3){tee={x:rnd(400,480),y:rnd(150,410)};pts=[tee,{x:(tee.x+gc.x)/2,y:clamp((tee.y+gc.y)/2+rnd(-50,50),130,430)},gc]}
-  else{tee={x:70,y:rnd(130,430)};pts=[tee,{x:340,y:rnd(130,430)},{x:620,y:rnd(130,430)},gc]}
+  if(par===3){tee={x:rnd(400,480)+OX,y:rnd(150,410)};pts=[tee,{x:(tee.x+gc.x)/2,y:clamp((tee.y+gc.y)/2+rnd(-50,50),130,430)},gc]}
+  else if(par===5){tee={x:70,y:rnd(130,430)};pts=[tee,{x:70+(gc.x-70)*.34,y:rnd(130,430)},{x:70+(gc.x-70)*.67,y:rnd(130,430)},gc]}
+  else{tee={x:70+OX,y:rnd(130,430)};pts=[tee,{x:340+OX,y:rnd(130,430)},{x:620+OX,y:rnd(130,430)},gc]}
   // Par 5 keeps a wider fairway and full-width rough than strict zooming would give, so long holes stay fair.
   const fw=110*(par===5?.82:1)*th.fw,rough=ROUGH*th.rough;
   const h={par,k,theme:cfg.theme||'classic',tee,cup,gc,green,gR,pts,L:pathLen(pts),waters:[],streams:[],sand:[],trees:[],fw,gr,rough,
@@ -208,7 +210,7 @@ function placeTrees(h,th){
   let n=0;for(let i=0;i<400&&n<want;i++){const r=rnd(20,28)*k,q=side(h.fw/2+rnd(14,Math.max(16,h.rough-r*.6)));if(add(q.x,q.y,r,26,false))n++}
   if(!th.forest)return;
   const base=out.length;
-  for(let i=0;i<500&&out.length<base+34;i++){const r=rnd(22,32)*k,q=Math.random()<.6?side(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
+  for(let i=0;i<500&&out.length<base+Math.round(34*W/1000);i++){const r=rnd(22,32)*k,q=Math.random()<.6?side(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
     if([[0,0],[.7,0],[-.7,0],[0,.7],[0,-.7]].every(([a,b])=>!inPlay(h,q.x+a*r,q.y+b*r)))add(q.x,q.y,r,4,true)}
 }
 // Rough radius of a blob (farthest outline point from its centre).
