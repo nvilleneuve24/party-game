@@ -344,7 +344,8 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
   const mb=q('.mapBox'),mc=mb.querySelector('canvas'),mg=mc.getContext('2d');
   function drawMap(){
     if(mb.hidden||!shared)return;const M=shared,w=mb.clientWidth,h=w*M.h/M.w,d=Math.min(2,devicePixelRatio||1);
-    if(mc.width!==Math.round(w*d)){mc.width=Math.round(w*d);mc.height=Math.round(h*d)}mc.style.height=h+'px';
+    // resize when either side changes (each hole's map has its own shape; a stale height left the last map showing below)
+    if(mc.width!==Math.round(w*d)||mc.height!==Math.round(h*d)){mc.width=Math.round(w*d);mc.height=Math.round(h*d)}mc.style.height=h+'px';
     // The map may show just part of the world (M.x, M.y = its top-left corner in world units).
     const s=w/M.w,X=+M.x||0,Y=+M.y||0;mg.setTransform(d*s,0,0,d*s,-X*d*s,-Y*d*s);mg.lineCap=mg.lineJoin='round';
     const path=pts=>{mg.beginPath();pts.forEach((p,i)=>i?mg.lineTo(+p[0],+p[1]):mg.moveTo(+p[0],+p[1]))};

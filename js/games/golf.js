@@ -137,6 +137,12 @@ function makeHole(cfg){
     const gap=h.L/(n+1),lk=Math.min(ik,gap/250);
     for(let i=1;i<=n;i++){const q=along(pts,h.L*i/(n+1)),j=rnd(-30,30);h.isles.push(isle(q.x+q.n.x*j,q.y+q.n.y*j,rnd(105,125)*lk,rnd(80,95)*lk,true))}
     h.isles.push(isle(gc.x,gc.y,gR+52*k,gR+40*k,false));
+    // Islands never touch: a landing island that comes within ~25 units of another shrinks until there's water between.
+    const near=(a,b)=>{const g=sb(b.o,1+25/blobR(b.o));return a.o.pts.some(q=>inBlob(g,q.x,q.y))||b.o.pts.some(q=>inBlob(sb(a.o,1+25/blobR(a.o)),q.x,q.y))};
+    // (it shrinks a little and slides back toward the tee each step; short holes need the slide, the green island is big)
+    const back=norm(tee.x-gc.x,tee.y-gc.y),mv=(b,dx,dy)=>({x:b.x+dx,y:b.y+dy,pts:b.pts.map(q=>({x:q.x+dx,y:q.y+dy}))});
+    for(let i=1;i<h.isles.length-1;i++)for(let t=0;t<30&&h.isles.some((o,j)=>j!==i&&near(h.isles[i],o));t++){
+      const hitsGreen=near(h.isles[i],h.isles[h.isles.length-1]),o=mv(sb(h.isles[i].o,!hitsGreen?.92:t<8?.93:.98),hitsGreen?back.x*10:0,hitsGreen?back.y*10:0);h.isles[i]={o,f:sb(o,.66)}}
   }
   for(const hz of cfg.hazards||[])addHazard(h,hz.type,hz.zone);
   // Base bunkers: two by the green (pot bunkers on links), one beside the fairway on longer holes.
@@ -420,7 +426,7 @@ function render(g){
   for(const t of hole.trees)drawTree(t);
   // Aim line once a club is picked (drawn above trees so it's never hidden): dashed to the club's full-power distance.
   const cfx=(aiming&&cur&&cur.fx)||{};
-  if(S.mode==='host'&&aiming&&cur&&cur.club&&!cfx.fog){const c=clubAt(cur.club,cur.ball),a=aimDir(cur)+(cfx.shaky?Math.sin(performance.now()/90)*.07+Math.sin(performance.now()/37)*.03:0),reach=maxYds(cur.club,cur.ball)*2*hole.k;
+  if(S.mode==='host'&&aiming&&cur&&cur.club&&!cfx.fog){const c=clubAt(cur.club,cur.ball),a=aimDir(cur)+(cfx.shaky?shakeAt(performance.now()):0),reach=maxYds(cur.club,cur.ball)*2*hole.k;
     const ex=cur.ball.x+Math.cos(a)*reach,ey=cur.ball.y+Math.sin(a)*reach;
     ctx.setLineDash([8,8]);ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);
     ctx.beginPath();ctx.arc(ex,ey,10,0,7);ctx.strokeStyle='#fff';ctx.stroke();
@@ -462,7 +468,7 @@ function shoot(id,sw){
   // Cards waiting on this shot: Shaky hands wobbles it, Power swing allows up to 125%.
   const fx=p.fx||{},shaky=!!fx.shaky,boost=fx.power?1.25:1;p.fx={};endFx=fx;
   p.prev={ball:{...p.ball},strokes:p.strokes,hole};   // for a Mulligan
-  const pow=clamp((+sw.p||0)*boost*(shaky?rnd(.88,1.12):1),.03,boost),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*T.acc+(shaky?rnd(.06,.13)*(Math.random()<.5?-1:1):0);
+  const pow=clamp((+sw.p||0)*boost,.03,boost),a=aimDir(p)+clamp(+sw.a||0,-.8,.8)*T.acc+(shaky?shakeAt(performance.now()):0);
   // Driver: a soft swing flies lower as well as shorter (a "bump": low, under the wind, then it runs).
   // Carry still scales with power (speed × height), so the power → distance feel is unchanged.
   const lo=c.id==='driver'?Math.pow(pow,.65):1,hv=c.vz?c.hv*pow/lo:c.hv*Math.sqrt(pow),vz=c.vz*lo;
@@ -509,8 +515,11 @@ function step(dt){
   const tl=f.trail[f.trail.length-1];if(!tl||Math.hypot(tl.x-f.x,tl.y-f.y)>4)f.trail.push({x:f.x,y:f.y-f.z*.35});if(f.trail.length>90)f.trail.shift();
 }
 function scoreName(n){if(n===1)return'Hole in one!';const d=n-hole.par;return({'-3':'Albatross!','-2':'Eagle!','-1':'Birdie!','0':'Par','1':'Bogey','2':'Double bogey'})[d]||`+${d}`}
+// Shaky hands: the aim line sways steadily left↔right (one full sway every 2 s, up to ~6°). The shot goes wherever the
+// line points at the moment of the swing, so you can time it.
+const SHAKE_AMP=.1,SHAKE_MS=2000,shakeAt=t=>Math.sin(t/SHAKE_MS*Math.PI*2)*SHAKE_AMP;
 const later=(fn,ms)=>{clearTimeout(pend);pend=setTimeout(()=>{pend=null;fn()},ms)};
-function finishShot(msg,delay=1300,res){const sub=judgeCalls(res);fly=null;S.phase='busy';S.toast(msg,sub);S.push();later(S.nextTurn,delay+(sub?500:0))}
+function finishShot(msg,delay=1300,res){const sub=judgeCalls(res);fly=null;S.phase='busy';S.toast(msg,sub);S.push();later(advance,delay+(sub?500:0))}
 // Strokes reaching the limit end the hole for that player ("picked up") — penalties count too.
 function pickUp(p){p.strokes=Math.min(p.strokes,T.pickup);p.holed=true;p.total+=p.strokes;p.card[holeNo-1]=p.strokes}
 function penalty(s){
@@ -529,14 +538,14 @@ function holed(){
   const worth=f.fromLie!=='green'||f.fromDist>95;
   if(worth&&p){
     const sub=judgeCalls('green');fly=null;S.phase='busy';S.toast(m,sub);S.push();
-    later(()=>{const sec=startReplay(f.rec,p.color);later(()=>{replay=null;S.nextTurn()},sec*1000+700)},1300);
+    later(()=>{const sec=startReplay(f.rec,p.color);later(()=>{replay=null;advance()},sec*1000+700)},1300);
     return;
   }
   finishShot(m,1300,'green');
 }
 function settle(){const p=players.get(fly.id);let m='';if(p){p.ball={x:fly.x,y:fly.y};
   if(p.strokes>=T.pickup){pickUp(p);m='Picked up'}else{const s=surf(p.ball.x,p.ball.y);m=s==='green'?'On the green':s==='sand'?'In the sand':s==='rough'?'In the rough':'';if(fly.tree){const t=fly.tree==='clip'?'Through the branches':'Into the tree';m=m?`${t} · ${m.toLowerCase()}`:t}}}
-  const sub=judgeCalls(p?callKey(surf(p.ball.x,p.ball.y)):null);fly=null;S.phase='busy';if(m||sub)S.toast(m||'',sub);S.push();later(S.nextTurn,(m?1100:600)+(sub?600:0))}
+  const sub=judgeCalls(p?callKey(surf(p.ball.x,p.ball.y)):null);fly=null;S.phase='busy';if(m||sub)S.toast(m||'',sub);S.push();later(advance,(m?1100:600)+(sub?600:0))}
 
 /* ---------- rounds and turns ---------- */
 const toTee=()=>{for(const p of players.values())p.ball={...hole.tee}};
@@ -556,7 +565,8 @@ function pickNext(){
 function onTurn(id){const p=players.get(id);if(p){p.club=null;p.aim=0}
   endGust();endFx=null;calls=new Map();
   // Cards waiting on this player: a Gust starts now; a Caddie has already picked their club.
-  if(p&&p.fx){if(p.fx.gust)startGust();if(p.fx.caddie)p.club=p.fx.caddie.club}
+  if(p&&p.fx){if(p.fx.gust)startGust();if(p.fx.caddie)p.club=p.fx.caddie.club;
+    const hd=p.fx.hidden;if(hd){delete p.fx.hidden;revealHeckle(p,hd)}}
   // Others call the shot, except on putts (too easy) and when nobody else is here.
   callsOpen=!!T.cards&&!!p&&surf(p.ball.x,p.ball.y)!=='green'&&[...players].some(([k,o])=>k!==id&&!o.away);
 }
@@ -567,7 +577,7 @@ function onTurn(id){const p=players.get(id);if(p){p.club=null;p.aim=0}
    "Their next shot" cards wait on that player until they swing (one heckle waiting per player at a time). */
 const CALLS={green:'Green',fairway:'Fairway',rough:'Rough',sand:'Sand',pen:'Splash / OB'};
 const CARDS={
-  shaky:{t:'Shaky hands',i:'🫨',s:'Their next shot: aim and power wobble',to:'other'},
+  shaky:{t:'Shaky hands',i:'🫨',s:'Their next shot: the aim line sways side to side',to:'other'},
   gust:{t:'Gust',i:'💨',s:'Their next shot: +8 mph wind',to:'other'},
   fog:{t:'Fog',i:'🌫️',s:'Their next shot: fog hides the course and aim line',to:'other'},
   caddie:{t:'Caddie',i:'🎒',s:'You pick the club for their next shot',to:'other',club:true},
@@ -580,7 +590,11 @@ tunables.find(t=>t.key==='deck').su.opts=CARD_KEYS.map((k,i)=>[1<<i,`${CARDS[k].
 // Cards that can be dealt right now (switched on in Game setup; Extra hazard only when players build holes).
 const deckPool=()=>CARD_KEYS.filter((k,i)=>(T.deck>>i&1)&&(k!=='hazard'||T.build));
 const OFFER_SECS=25,NOTICE_MS=3200;
-let calls=new Map(),callsOpen=false,gustOn=null,notice=null,moleFx=null,endFx=null;
+// The game waits while anyone who's here has a card offer to pick from (nobody's turn starts under them).
+// An away player's offer is auto-picked after OFFER_SECS so the game can't stall.
+const picking=()=>[...players.values()].filter(p=>p.offer&&!p.away);
+function advance(){if(picking().length){waitPick=true;S.banner();S.push();return}waitPick=false;S.nextTurn()}
+let waitPick=false,calls=new Map(),callsOpen=false,gustOn=null,notice=null,moleFx=null,endFx=null;
 const setNote=(p,m)=>{p.note=m;p.noteAt=Date.now()},noteOf=p=>p&&p.note&&Date.now()-p.noteAt<9000?p.note:'';
 const callKey=s=>s==='water'||s==='oob'?'pen':CALLS[s]?s:'rough';
 const cardFace=(k,extra)=>({k,i:CARDS[k].i,t:CARDS[k].t,s:CARDS[k].s,...extra});
@@ -597,11 +611,12 @@ function judgeCalls(res){
   calls=new Map();
   return right.length?`🎯 Called it: ${right.join(', ')}`:'';
 }
-// Earned a card: offer 2 different ones (1 if the deck only has one); the player picks on their phone (auto-picks after OFFER_SECS).
+// Earned a card: offer 2 different ones (1 if the deck only has one); the player picks on their phone. The game waits
+// for the pick (advance); the big-screen pop-up stays until they choose.
 function offerCards(p){
   const pool=shuffle(deckPool());p.offer={cards:pool.slice(0,2),until:Date.now()+OFFER_SECS*1000};
   setNote(p,'Called it! You earned a heckle card. Pick one!');S.sfx('jingle');
-  showNotice({title:`${p.name} earned a heckle card!`,sub:'Picking one on their phone…',color:p.color,cards:p.offer.cards.map(k=>cardFace(k))},8000);
+  showNotice({title:`${p.name} earned a heckle card!`,sub:'Picking one on their phone… the game waits for them',color:p.color,cards:p.offer.cards.map(k=>cardFace(k))},10*60000);
 }
 function takeCard(p,k){
   if(!p.offer||!p.offer.cards.includes(k))return;const all=p.offer.cards;p.offer=null;p.cards.push(k);
@@ -629,6 +644,9 @@ function playCard(id,m){
   const up=[...players].find(([,o])=>o===t),tid=up&&up[0],onTurn=S.turn===tid&&S.phase==='turn'&&!fly;
   if(k==='shaky'||k==='fog'||k==='gust'){t.fx[k]=id;if(k==='gust'&&onTurn)startGust()}
   if(k==='caddie'){t.fx.caddie={by:id,club:m.c};if(onTurn)t.club=m.c}
+  // A heckle on someone who isn't up yet stays a surprise: the big screen and their phone hear about it on their turn.
+  if(HECKLES.includes(k)&&!onTurn){t.fx.hidden={k,by:id,club:m.c};setNote(p,`${C.t} is set for ${t.name}’s next shot. Shh!`);
+    S.sfx('jingle');S.banner();S.push();return''}
   if(k==='power')p.fx.power=true;
   if(k==='hazard')p.bonusHaz=true;
   if(k==='mole'){const b=t.ball;for(let i=0;i<80;i++){const a=rnd(0,6.28),d=rnd(28,48)*hole.k,x=b.x+Math.cos(a)*d,y=b.y+Math.sin(a)*d,s=surf(x,y);
@@ -641,6 +659,11 @@ function playCard(id,m){
   showNotice({title:`${p.name}: ${C.t}!`,sub:t===p?C.s:`on ${t.name}${k==='caddie'?` · ${CLUB[m.c].n} only`:''}`,color:p.color,cards:[cardFace(k,{on:true})]});
   S.banner();S.push();return'';
 }
+// A heckle played earlier on this player, announced now that they're up.
+function revealHeckle(t,hd){const by=players.get(hd.by),C=CARDS[hd.k],bn=by?by.name:'Someone';
+  setNote(t,`${bn} played ${C.t} on you!${hd.k==='caddie'&&CLUB[hd.club]?` You must use the ${CLUB[hd.club].n}.`:''}`);
+  S.sfx(hd.k==='gust'?'whoosh':'aww');
+  showNotice({title:`${bn}: ${C.t}!`,sub:`on ${t.name}${hd.k==='caddie'&&CLUB[hd.club]?` · ${CLUB[hd.club].n} only`:''}`,color:by?by.color:t.color,cards:[cardFace(hd.k,{on:true})]})}
 // Input that isn't a shot: calls (from players who aren't up) and cards (anyone, any time during play).
 function onSideInput(id,m){
   const p=players.get(id);if(!m||!p||!T.cards)return;
@@ -650,7 +673,9 @@ function onSideInput(id,m){
 }
 function cardTick(){
   const now=Date.now();
-  for(const p of players.values())if(p.offer&&now>p.offer.until)takeCard(p,p.offer.cards[0]);
+  for(const p of players.values())if(p.offer&&p.away&&now>p.offer.until)takeCard(p,p.offer.cards[0]);
+  for(const p of players.values())if(p.offer&&!p.away)p.offer.until=now+OFFER_SECS*1000;
+  if(waitPick&&!picking().length&&!pend){waitPick=false;later(S.nextTurn,700)}
   if(notice&&now>notice.until){notice=null;S.push()}
 }
 // What the player's phone needs for its 🃏 hand: cards, an offer to pick from, who/what can be targeted.
@@ -916,7 +941,9 @@ const lieTxt=b=>{const l=surf(b.x,b.y);return LIENAME[l]?` · ${LIENAME[l]}`:''}
 const fxLabels=fx=>fx?[fx.shaky&&'🫨 Shaky hands',fx.gust&&'💨 Gust',fx.fog&&'🌫️ Fog',fx.caddie&&`🎒 Caddie: ${CLUB[fx.caddie.club].n} only`,fx.power&&'⚡ Power swing'].filter(Boolean):[];
 function banner(p){
   const c=p.club?CLUB[p.club]:null;
-  const lie=surf(p.ball.x,p.ball.y),w=hole.wind,calm=!T.wind||w.mph<2;
+  const lie=surf(p.ball.x,p.ball.y),w=hole.wind,calm=!T.wind||w.mph<2,wp=waitPick?picking():[];
+  if(wp.length)return{title:`Waiting for ${wp.map(o=>o.name).join(' & ')}`,color:wp[0].color,sub:'Picking a heckle card · the game goes on once they choose',
+    stats:[{l:'To pin',v:`${yds(p.ball)} yds`},{l:'Lie',v:lie[0].toUpperCase()+lie.slice(1)},{l:'Wind',v:calm?'Calm':`${w.mph} mph`,arrow:calm?null:w.a}],meter:0};
   return{title:fly?`${p.name} swings`:replay?'Instant replay':`${p.name} is up`,color:p.color,
     sub:[c?c.n:S.phase==='turn'?'Picking a club':'',`Stroke ${p.strokes+(S.phase==='turn'?1:0)}`,...fxLabels(p.fx)].filter(Boolean).join(' · '),
     // Big tiles: the first thing players look at before swinging.
@@ -972,6 +999,9 @@ function viewFor(id){
       return{t:place===1?'You win!':'Round complete',s:mine?`${mine.total} strokes (${toPar(mine)}) · ${['','1st','2nd','3rd'][place]||place+'th'} place`:'Check the big screen.'}}
     return{t:'Hole complete',s:mine?`You took ${mine.strokes} · total ${mine.total} (${toPar(mine)})`:'Check the big screen.'};
   }
+  if(waitPick&&(ph==='busy'||ph==='turn')){const wp=picking();
+    if(mine&&mine.offer)return{t:'Pick your card!',s:'Everyone’s waiting on you. Tap 🃏 New! if you closed it.'};
+    if(wp.length)return{t:`Waiting for ${wp.map(o=>o.name).join(' & ')}`,s:'They’re picking a heckle card.'}}
   if(myTurn){
     // Distance, lie and wind live on the big screen now; the phone keeps room for the swing pad.
     // inst: picking a club switches the phone straight away (it confirms with the host in the background).
