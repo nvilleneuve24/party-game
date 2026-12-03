@@ -117,7 +117,7 @@ function makeHole(cfg){
     const sb=(b,s)=>({x:b.x,y:b.y,pts:b.pts.map(q=>({x:b.x+(q.x-b.x)*s,y:b.y+(q.y-b.y)*s}))});
     const isle=(x,y,rx,ry,fw)=>{const o=blob(x,y,rx,ry,[.16,.1,.05]);return{o,f:fw?sb(o,.66):null}};
     const ik=Math.max(k,.85);h.isles=[isle(tee.x,tee.y,80*ik,62*ik,true)];
-    const n=Math.max(par===3?0:1,Math.round(h.L/(320*k))-1);
+    const n=Math.max(1,Math.round(h.L/(320*k))-1);
     // landing islands shrink with the gap between them so there's always water to carry
     const gap=h.L/(n+1),lk=Math.min(ik,gap/250);
     for(let i=1;i<=n;i++){const q=along(pts,h.L*i/(n+1)),j=rnd(-30,30);h.isles.push(isle(q.x+q.n.x*j,q.y+q.n.y*j,rnd(105,125)*lk,rnd(80,95)*lk,true))}
@@ -606,10 +606,16 @@ function assignShape(here){
   return roles;
 }
 const pending=list=>list.find(r=>r.v==null);
+const MAX_HAZ=5;
 function startBuild(){
   stopAll();
   const here=[...players.keys()].filter(id=>!players.get(id).away);
-  build={stage:'shape',until:Date.now()+SHAPE_SECS*1000,roles:assignShape(here),place:new Map(here.map(id=>[id,{type:null,x:null,y:null,locked:false,err:''}]))};
+  const roles=assignShape(here);
+  // At most MAX_HAZ hazards per hole (big groups ran out of room). Players without a shape pick go first,
+  // then shape pickers in rotation, so with up to 8 players everyone gets to build something.
+  const r=(holeNo-1)%Math.max(1,here.length),rot=here.slice(r).concat(here.slice(0,r));
+  const placers=[...rot.filter(id=>!roles.has(id)),...rot.filter(id=>roles.has(id))].slice(0,MAX_HAZ);
+  build={stage:'shape',until:Date.now()+SHAPE_SECS*1000,roles,sitOut:new Set(here.filter(id=>!placers.includes(id))),place:new Map(placers.map(id=>[id,{type:null,x:null,y:null,locked:false,err:''}]))};
   // Extra hazard cards are used here: that player places a bonus hazard (key "<id>+").
   for(const id of here){const p=players.get(id),i=p.cards?p.cards.indexOf('hazard'):-1;if(i>=0){p.cards.splice(i,1);build.place.set(id+'+',{type:null,x:null,y:null,locked:false,err:'',bonus:true})}}
   for(const p of players.values()){p.strokes=0;p.holed=false;p.club=null}
@@ -621,11 +627,17 @@ const owner=k=>players.get(String(k).replace(/\+$/,''));
 function myPlaceKey(id){for(const k of [id,id+'+']){const e=build.place.get(k);if(e&&!e.locked)return k}return null}
 function placeErr(type,x,y){
   const h=hole;
-  if(!(x>=0&&y>=0&&x<=W&&y<=H)||!inPlay(h,x,y))return'Put it on the course, not out of bounds.';
-  const dt=Math.hypot(x-h.tee.x,y-h.tee.y),dg=Math.hypot(x-h.gc.x,y-h.gc.y);
-  if(dt<(type==='stream'?120:90))return'Too close to the tee.';
-  if(dg<h.gR+({pond:50,stream:60,bunker:30,tree:28}[type]||30))return'Too close to the green.';
-  if(h.island&&dg<h.island+20)return'Too close to the island green.';
+  if(!inPlay(h,x,y))return'Put it on the course, not out of bounds.';
+  if(type==='stream'&&Math.hypot(x-h.tee.x,y-h.tee.y)<120)return'Too close to the tee.';
+  return'';
+}
+// Tee and green rules use the hazard's real shape against the real tee box and green outline, so a bunker
+// can hug the green (like a real greenside bunker) and small holes still have room.
+function shapeErr(sh){
+  const h=hole;
+  if(touches(sh,{x:h.tee.x,y:h.tee.y,r:36*h.k+8},0))return'Too close to the tee.';
+  if(touches(sh,{b:h.green},sh.type==='pond'||sh.type==='stream'?20:10))return'Too close to the green.';
+  if(h.island&&touches(sh,{x:h.gc.x,y:h.gc.y,r:h.island},4))return'Too close to the island green.';
   return'';
 }
 // The exact shape a hazard will have, made the moment you tap, so previews (phones + big screen) match the real thing.
@@ -666,7 +678,7 @@ function onSetupInput(id,m){
   }
   if(build.stage!=='place')return;
   // Someone who was away when building started (phone asleep, reconnecting) still gets to place one.
-  if(!build.place.has(id)&&players.has(id))build.place.set(id,{type:null,x:null,y:null,locked:false,err:''});
+  if(!build.place.has(id)&&players.has(id)&&!build.sitOut.has(id)&&[...build.place.keys()].filter(k=>!k.endsWith('+')).length<MAX_HAZ)build.place.set(id,{type:null,x:null,y:null,locked:false,err:''});
   // Their bonus hazard (extra hazard card) comes after their first one is locked in.
   const key=myPlaceKey(id),pl=key&&build.place.get(key);id=key;
   if(!pl||pl.locked)return;
@@ -676,7 +688,7 @@ function onSetupInput(id,m){
     else if(HAZ[m.v]){pl.type=m.v;pl.x=pl.y=null;pl.shape=null;pl.err=''}
   }else if(m.kind==='tap'&&pl.type){
     const x=+m.x,y=+m.y;let e=placeErr(pl.type,x,y),sh=null;
-    if(!e){sh=hazShape(pl.type,x,y);e=overlapErr(id,sh)}
+    if(!e){sh=hazShape(pl.type,x,y);e=shapeErr(sh)||overlapErr(id,sh)}
     pl.err=e;if(!e){pl.x=x;pl.y=y;pl.shape=sh}
   }else return;
   S.sfx('tap');if([...build.place.values()].every(p=>p.locked))build.until=Math.min(build.until,Date.now()+600);S.push();
@@ -688,8 +700,10 @@ function pickTxt(r){
 }
 // A random legal spot (for anyone who ran out of time).
 function randomSpot(id,type){
-  for(let i=0;i<80;i++){const q=along(hole.pts,hole.L*rnd(.2,.85)),o=rnd(-1,1)*(hole.fw/2+hole.rough*.4),x=q.x+q.n.x*o,y=q.y+q.n.y*o;
-    if(placeErr(type,x,y))continue;const sh=hazShape(type,x,y);if(!overlapErr(id,sh))return sh}
+  const bb=holeBox(hole);
+  for(let i=0;i<300;i++){let x,y;if(i%2){const q=along(hole.pts,hole.L*rnd(.15,.9)),o=rnd(-1,1)*(hole.fw/2+hole.rough*.5);x=q.x+q.n.x*o;y=q.y+q.n.y*o}
+    else{x=bb.x+rnd(0,bb.w);y=bb.y+rnd(0,bb.h)}
+    if(placeErr(type,x,y))continue;const sh=hazShape(type,x,y);if(!shapeErr(sh)&&!overlapErr(id,sh))return sh}
   return null;
 }
 function buildTick(){
@@ -750,7 +764,7 @@ function mapOps(){
   for(const t of h.trees)if(!t.dark)ops.push({k:'circle',x:R(t.x),y:R(t.y),r:R(t.r),c:'#2a6b2e'});
   ops.push({k:'circle',x:R(h.tee.x),y:R(h.tee.y),r:14,c:'#9ee07f'},{k:'circle',x:R(h.cup.x),y:R(h.cup.y),r:6,c:'#111'});
   // no-go rings round the tee and green
-  ops.push({k:'ring',x:R(h.tee.x),y:R(h.tee.y),r:90,c:'#ff6b5f'},{k:'ring',x:R(h.gc.x),y:R(h.gc.y),r:R(h.gR+30),c:'#ff6b5f'});
+  ops.push({k:'ring',x:R(h.tee.x),y:R(h.tee.y),r:R(36*h.k+30),c:'#ff6b5f'});
   if(build.stage==='place'){
     for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
       if(sh.b)ops.push({k:'poly',pts:poly(sh.b),c:sh.type==='pond'?'#2f8fd2':'#ead79f'});
@@ -834,14 +848,15 @@ function phoneView(id){
     const st=build.stage,secs=secsLeft();
     if(st==='shape'){
       const list=id&&build.roles.get(id);
-      if(!list)return{t:`Build hole ${holeNo}`,s:'Others are picking the shape. Get ready to place a hazard!'};
+      if(!list)return{t:`Build hole ${holeNo}`,s:id&&build.sitOut.has(id)?'Others are building this one. Watch the big screen!':'Others are picking the shape. Get ready to place a hazard!'};
       const r=pending(list);if(!r)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
       const step=list.length>1?` · pick ${list.indexOf(r)+1} of ${list.length}`:'';
       return{t:`Build hole ${holeNo}`,s:`${secs}s left${step}`,a:true,chT:ROLES[r.key].title,ch:ROLES[r.key].opts()};
     }
     if(st==='show')return{t:'Here’s the hole…',s:'Look at the big screen. Next: place a hazard!'};
     if(st==='reveal')return{t:'Here comes the hole…',s:'Watch the big screen.'};
-    const pk=id&&myPlaceKey(id),pl=id&&(pk?build.place.get(pk):players.has(id)&&!build.place.has(id)?{type:null,x:null}:null);
+    if(id&&build.sitOut.has(id)&&!build.place.has(id+'+'))return{t:'Sit back this time',s:`The others are placing hazards · ${secs}s`};
+    const pk=id&&myPlaceKey(id),pl=id&&(pk?build.place.get(pk):players.has(id)&&!build.place.has(id)&&!build.sitOut.has(id)?{type:null,x:null}:null);
     if(!pl)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
     if(pl.bonus&&!pl.type)return{t:'Bonus hazard!',s:`Your extra hazard card · ${secs}s left`,a:true,chT:'Pick your bonus hazard',ch:HAZ_OPTS()};
     if(pl.locked)return{t:'Locked in!',s:`Waiting for the others · ${secs}s`};
