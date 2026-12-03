@@ -113,6 +113,8 @@ function runCmd(m){
   else if(m.c==='skip')skipRound();
   else if(m.c==='sound'){Sfx.setMuted(!Sfx.muted);soundLbl();push()}
   else if(m.c==='tune'){const t=(game.tunables||[]).find(t=>t.key===m.k);if(t)applyTune(t,m.v,true)}
+  else if(m.c==='setup'&&phase==='lobby'&&m.vals&&typeof m.vals==='object'){for(const k of game.setup||[])if(k in m.vals){const t=tuneOf(k);if(t)applyTune(t,m.vals[k],true)}}
+  else if(m.c==='setupDefaults'&&phase==='lobby'){for(const k of game.setup||[]){const t=tuneOf(k);if(t)applyTune(t,t.def,true)}}
 }
 
 /* ---------- big-screen UI ---------- */
@@ -156,7 +158,7 @@ function showScores(){
 // Lobby and scoreboard wording depends on who the ★ Host is, so the shell adds it here.
 function decorate(v,id,lead){
   v={...v};const ln=lead?players.get(lead).name:'';
-  if(phase==='lobby'){if(id&&id===lead){v.t='You’re the ★ Host!';v.s='Tap Start when everyone’s in.'}else v.s=ln?`Waiting for ${ln} to start.`:'Waiting for the big screen to start.'}
+  if(phase==='lobby'){if(id&&id===lead){v.t='You’re the ★ Host!';v.s='Set up the game, then tap Start when everyone’s in.'}else v.s=ln?`Waiting for ${ln} to start.`:'Waiting for the big screen to start.'}
   if(phase==='done'&&id!==lead&&ln)v.s=(v.s?v.s+' · ':'')+`${ln} moves on`;
   return v;
 }
@@ -172,7 +174,7 @@ function push(){
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
     pv,dv:decorate(game.phoneView(null),null,lead),sc:phoneScores(),v:APP_V,map:game.sharedMap?game.sharedMap():null,
-    menu:lead?{snd:!Sfx.muted,t:(game.tunables||[]).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
+    menu:lead?{snd:!Sfx.muted,su:phase==='lobby'?setupList():null,t:(game.tunables||[]).filter(t=>t.menu!==false).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 // The scoreboard for phones (names/colours/numbers only, kept small).
 function phoneScores(){if(phase==='lobby'||!game.scores)return null;const s=game.scores();
@@ -241,21 +243,59 @@ $('#mSkip').onclick=()=>{runCmd({c:'skip'});setMenu(false)};
 const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
 $('#mSound').onclick=()=>{runCmd({c:'sound'});Sfx.play('turn')};
 // Tuning: sliders come from the game; values are saved on this computer.
+var setupReady=false;  // the setup panel is drawn once every setting has its saved value
 const TKEY='party-tune-'+GAME;let saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
 // Toggles (t.toggle) show as an on/off button; everything else is a slider.
-$('#tunes').innerHTML=(game.tunables||[]).map(t=>t.toggle?`<div class="row tgl"><span>${esc(t.label)}</span><button class="alt sm" id="tr-${t.key}"></button></div>`
+const tuneOf=k=>(game.tunables||[]).find(t=>t.key===k);
+$('#tunes').innerHTML=(game.tunables||[]).filter(t=>t.menu!==false).map(t=>t.toggle?`<div class="row tgl"><span>${esc(t.label)}</span><button class="alt sm" id="tr-${t.key}"></button></div>`
   :`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
 function applyTune(t,v,save){
   v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;
-  const lo=$('#lo-'+t.key);if(lo){lo.textContent=t.fmt?t.fmt(v):v;lo.classList.toggle('on',!!v)}
-  if(t.toggle)$('#tr-'+t.key).textContent=t.fmt?t.fmt(v):v;else{$('#tr-'+t.key).value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v}
+  const tr=$('#tr-'+t.key);
+  if(tr){if(t.toggle)tr.textContent=t.fmt?t.fmt(v):v;else{tr.value=v;$('#tv-'+t.key).textContent=t.fmt?t.fmt(v):v}}
+  if(setupReady)setupUI($('#lobbyOpts'),setupList(),bigSet);
   if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
 }
-// Pre-match settings (tunables marked lobby) also show on the lobby card.
-$('#lobbyOpts').innerHTML=(game.tunables||[]).filter(t=>t.lobby).map(t=>`<div class="opt"><div><b>${esc(t.label)}</b><small>${esc(t.desc||'')}</small></div><button class="alt" id="lo-${t.key}"></button></div>`).join('');
-for(const t of (game.tunables||[]).filter(t=>t.lobby))$('#lo-'+t.key).onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);
-for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);
-  if(t.toggle)$('#tr-'+t.key).onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else $('#tr-'+t.key).oninput=e=>applyTune(t,e.target.value,true)}
+for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);const tr=$('#tr-'+t.key);if(!tr)continue;
+  if(t.toggle)tr.onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else tr.oninput=e=>applyTune(t,e.target.value,true)}
+// Game setup (lobby): the big-screen card and the ★ Host phone show the same panel (game.setup lists the settings).
+function setupList(){return(game.setup||[]).map(tuneOf).filter(t=>t&&t.su).map(t=>({k:t.key,l:t.label,d:t.desc||'',type:t.su.type,opts:t.su.opts,parent:t.su.parent||'',v:tuneVals[t.key]}))}
+const bigSet=(k,v)=>{if(k==='*'){runCmd({c:'setupDefaults'});return}const t=tuneOf(k);if(t)applyTune(t,v,true)};
+// Builds the panel once per box, then only updates which buttons are lit. set(key,value); set('*') = defaults.
+// pend: values just tapped on this device, shown until the big screen confirms them (so quick taps don't flicker back).
+// Phones send every unconfirmed value each time: phone→host messages only keep the latest, so quick taps could get lost.
+function setupUI(box,list,set){
+  if(!box)return;const sig=list.map(i=>i.k).join(',');
+  if(box.dataset.sig!==sig){box.dataset.sig=sig;box.textContent='';box._pend={};
+    const head=document.createElement('div');head.className='su-head';
+    const h=document.createElement('h3');h.textContent='Game setup';const d=document.createElement('button');d.className='alt sm';d.textContent='Defaults';d.onclick=()=>{box._pend={};set('*')};
+    head.append(h,d);box.appendChild(head);
+    const send=(k,v)=>{box._pend[k]={v,at:Date.now()};set(k,v,Object.fromEntries(Object.entries(box._pend).map(([k,p])=>[k,p.v])));setupUI(box,box._list,set)};
+    for(const it of list){
+      const row=document.createElement('div');row.className='su'+(it.parent?' child':'');row.dataset.k=it.k;row.dataset.parent=it.parent;
+      const txt=document.createElement('div');txt.className='su-l';const b=document.createElement('b');b.textContent=it.l;txt.appendChild(b);
+      if(it.d){const sm=document.createElement('small');sm.textContent=it.d;txt.appendChild(sm)}
+      row.appendChild(txt);
+      if(it.type==='toggle'){const bt=document.createElement('button');bt.className='alt tg';bt.onclick=()=>send(it.k,row._v?0:1);row.appendChild(bt)}
+      else if(it.type==='choice'){const seg=document.createElement('div');seg.className='seg';
+        for(const [v,l] of it.opts){const bt=document.createElement('button');bt.className='alt';bt.textContent=l;bt.dataset.v=v;bt.onclick=()=>send(it.k,v);seg.appendChild(bt)}row.appendChild(seg)}
+      else if(it.type==='set'){const g=document.createElement('div');g.className='deck';
+        for(const [bit,l,sub,need] of it.opts){const bt=document.createElement('button');bt.className='alt dk';bt.dataset.bit=bit;bt.dataset.need=need||'';
+          const bb=document.createElement('b');bb.textContent=l;const sm=document.createElement('small');sm.textContent=sub;bt.append(bb,sm);
+          bt.onclick=()=>{const nv=row._v^bit;if(nv)send(it.k,nv);else{bt.classList.add('shake');setTimeout(()=>bt.classList.remove('shake'),400)}};g.appendChild(bt)}
+        row.appendChild(g)}
+      box.appendChild(row)}
+  }
+  box._list=list;const now=Date.now(),val={};
+  for(const it of list){const p=box._pend[it.k];if(p&&(Number(p.v)===Number(it.v)||now-p.at>2500))delete box._pend[it.k];val[it.k]=box._pend[it.k]?Number(box._pend[it.k].v):Number(it.v)}
+  for(const it of list){const row=box.querySelector(`.su[data-k="${CSS.escape(it.k)}"]`);if(!row)continue;const v=val[it.k];row._v=v;
+    row.hidden=!!it.parent&&!val[it.parent];
+    if(it.type==='toggle'){const bt=row.querySelector('.tg');bt.textContent=v?'On':'Off';bt.classList.toggle('on',!!v)}
+    else if(it.type==='choice')for(const bt of row.querySelectorAll('.seg button'))bt.classList.toggle('on',Number(bt.dataset.v)===v);
+    else if(it.type==='set')for(const bt of row.querySelectorAll('.dk')){const off=!!bt.dataset.need&&!val[bt.dataset.need];
+      bt.classList.toggle('on',!!(v&Number(bt.dataset.bit)));bt.classList.toggle('na',off);bt.title=off?'Needs hole building on':''}}
+}
+setupReady=true;setupUI($('#lobbyOpts'),setupList(),bigSet);
 $('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
 
 /* ---------- control layout: swipe pad ---------- */
@@ -535,14 +575,7 @@ const setPScores=open=>{psOpen=open;$('#pscores').classList.toggle('on',open);if
 $('#pScoreBtn').onclick=()=>setPScores(true);$('#psClose').onclick=()=>setPScores(false);
 // Pre-match settings on the ★ Host phone, under Start game.
 function fillOpts(m){
-  const box=$('#pOpts'),list=m?(m.t||[]).filter(t=>t.lb&&t.tg):[];box.hidden=!list.length;
-  for(const t of list){
-    let row=box.querySelector(`[data-k="${CSS.escape(t.k)}"]`);
-    if(!row){row=document.createElement('div');row.className='opt';row.dataset.k=t.k;
-      const txt=document.createElement('div'),b=document.createElement('b'),sm=document.createElement('small'),btn=document.createElement('button');
-      b.textContent=t.l;sm.textContent=t.d;txt.append(b,sm);btn.className='alt';btn.onclick=()=>sendCmd('tune',{k:t.k,v:+row.dataset.v?0:1});row.append(txt,btn);box.appendChild(row)}
-    row.dataset.v=t.v;const btn=row.querySelector('button');btn.textContent=t.x;btn.classList.toggle('on',!!t.v);
-  }
+  const box=$('#pOpts'),list=m&&m.su||[];box.hidden=!list.length;if(list.length)setupUI(box,list,(k,v,all)=>k==='*'?sendCmd('setupDefaults'):sendCmd('setup',{vals:all}));
 }
 // ★ Host menu on the phone (mirrors the big-screen menu).
 const setPMenu=open=>{pmenuOpen=open;$('#pmenu').classList.toggle('on',open);if(open){$('#ptunes').innerHTML='';fillPMenu(lastHostSt&&lastHostSt.menu)}};

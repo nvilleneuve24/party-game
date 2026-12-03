@@ -3,11 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pocket Tee</title>
 <!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
-<meta name="app-v" content="11">
+<meta name="app-v" content="12">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
@@ -38,16 +38,18 @@
 </header>
 
 <section id="lobby" class="layer">
-  <div class="card" style="width:min(560px,100%)">
-    <h2 style="font-size:24px">Grab your phones</h2>
-    <p class="lede" style="margin:8px 0 0">On your phone go to <b id="siteUrl"></b>, tap <b>Join with my phone</b>, and enter:</p>
-    <div class="big" id="lobbycode">----</div>
-    <div id="lobbylist"><span class="note">No players yet.</span></div>
-    <p class="note" style="margin-top:8px">The first phone to join is the <b>★ Host</b>: it starts the game and runs the menu.</p>
-    <p class="note" id="lobbyNet"></p>
-    <p class="err" id="lobbyErr"></p>
-    <div class="stack" id="lobbyOpts" style="margin-top:14px"></div>
-    <div class="row" style="margin-top:12px"><button class="go" id="bTee" disabled></button><button class="alt" id="bLocal">Add a player on this screen</button></div>
+  <div class="card lobbyCard">
+    <div class="lobbyJoin">
+      <h2 style="font-size:24px">Grab your phones</h2>
+      <p class="lede" style="margin:8px 0 0">On your phone go to <b id="siteUrl"></b>, tap <b>Join with my phone</b>, and enter:</p>
+      <div class="big" id="lobbycode">----</div>
+      <div id="lobbylist"><span class="note">No players yet.</span></div>
+      <p class="note" style="margin-top:8px">The first phone to join is the <b>★ Host</b>: it sets up and starts the game, and runs the menu.</p>
+      <p class="note" id="lobbyNet"></p>
+      <p class="err" id="lobbyErr"></p>
+      <div class="row" style="margin-top:12px"><button class="go" id="bTee" disabled></button><button class="alt" id="bLocal">Add a player on this screen</button></div>
+    </div>
+    <div class="setup" id="lobbyOpts"></div>
   </div>
 </section>
 
@@ -82,9 +84,9 @@
   <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme" class="nm"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><button class="go" id="pCardBtn" hidden>🃏</button><button class="alt" id="pScoreBtn" hidden>Scores</button><button class="alt" id="pMenuBtn" hidden aria-label="Host menu">☰</button></div>
   <p class="ph-info" id="pinfo"></p>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
+  <div class="setup" id="pOpts" hidden></div>
   <button class="go" id="pGo" hidden></button>
   <div class="card pscore" id="pScoreInline" hidden></div>
-  <div class="stack" id="pOpts" hidden></div>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
   <p class="note" id="pnet" style="text-align:center"></p>
@@ -131,8 +133,8 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js?v=11"></script>
-<script src="js/sfx.js?v=11"></script>
-<script src="js/games/golf.js?v=11"></script>
-<script src="js/party.js?v=11"></script>
+<script src="js/net.js?v=12"></script>
+<script src="js/sfx.js?v=12"></script>
+<script src="js/games/golf.js?v=12"></script>
+<script src="js/party.js?v=12"></script>
 </body></html>
