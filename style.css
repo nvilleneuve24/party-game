@@ -221,3 +221,4 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 @keyframes shk{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 #pOpts{flex:1 1 auto;min-height:0;overflow:auto;padding-bottom:4px}
 #pOpts .deck{grid-template-columns:1fr 1fr}
+.dist.boost .bar{box-shadow:0 0 0 2px #ffd23f}.dist.boost .ticks span:last-child{color:#ffd23f}

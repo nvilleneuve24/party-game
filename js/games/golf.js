@@ -426,11 +426,11 @@ function render(g){
   for(const t of hole.trees)drawTree(t);
   // Aim line once a club is picked (drawn above trees so it's never hidden): dashed to the club's full-power distance.
   const cfx=(aiming&&cur&&cur.fx)||{};
-  if(S.mode==='host'&&aiming&&cur&&cur.club&&!cfx.fog){const c=clubAt(cur.club,cur.ball),a=aimDir(cur)+(cfx.shaky?shakeAt(performance.now()):0),reach=maxYds(cur.club,cur.ball)*2*hole.k;
+  if(S.mode==='host'&&aiming&&cur&&cur.club&&!cfx.fog){const c=clubAt(cur.club,cur.ball),a=aimDir(cur)+(cfx.shaky?shakeAt(performance.now()):0),reach=maxYds(cur.club,cur.ball)*2*hole.k*(cfx.power?1.25:1);
     const ex=cur.ball.x+Math.cos(a)*reach,ey=cur.ball.y+Math.sin(a)*reach;
-    ctx.setLineDash([8,8]);ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);
+    ctx.setLineDash([8,8]);ctx.strokeStyle=cfx.power?'rgba(255,210,63,.9)':'rgba(255,255,255,.75)';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(cur.ball.x,cur.ball.y);ctx.lineTo(ex,ey);ctx.stroke();ctx.setLineDash([]);
     ctx.beginPath();ctx.arc(ex,ey,10,0,7);ctx.strokeStyle='#fff';ctx.stroke();
-    ctx.font='700 13px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.55)';const lb=`${c.n} 100%`;ctx.strokeText(lb,ex,ey-16);ctx.fillStyle='#fff';ctx.fillText(lb,ex,ey-16)}
+    ctx.font='700 13px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.55)';const lb=cfx.power?`${c.n} ⚡125%`:`${c.n} 100%`;ctx.strokeText(lb,ex,ey-16);ctx.fillStyle=cfx.power?'#ffd23f':'#fff';ctx.fillText(lb,ex,ey-16)}
   drawPin();
   if(fly){drawTrail(fly.trail,.55);if(!inLeaves)drawBall(fly.x,fly.y,fly.z,fp?fp.color:'#fff','',false)}
   drawCardFx(cfx,aiming&&cur);
@@ -583,7 +583,7 @@ const CARDS={
   caddie:{t:'Caddie',i:'🎒',s:'You pick the club for their next shot',to:'other',club:true},
   mole:{t:'Mole',i:'🕳️',s:'Shoves their ball a little, right now',to:'other'},
   mulligan:{t:'Mulligan',i:'↩️',s:'Undo your last shot: ball back, stroke back',to:'self'},
-  power:{t:'Power swing',i:'⚡',s:'Your next shot: +25% max power',to:'self'},
+  power:{t:'Power swing',i:'⚡',s:'Your shot can go up to 125% power (this one if you’re up)',to:'self'},
   hazard:{t:'Extra hazard',i:'🚧',s:'Place a 2nd hazard when the next hole is built',to:'self'}};
 const HECKLES=['shaky','gust','fog','caddie'],CARD_KEYS=Object.keys(CARDS);
 tunables.find(t=>t.key==='deck').su.opts=CARD_KEYS.map((k,i)=>[1<<i,`${CARDS[k].i} ${CARDS[k].t}`,CARDS[k].s,k==='hazard'?'build':'']);
@@ -654,9 +654,9 @@ function playCard(id,m){
   if(k==='mulligan'){p.ball={...p.prev.ball};p.strokes=p.prev.strokes;p.prev=null}
   const who=t===p?'':` on ${t.name}`;
   if(t!==p)setNote(t,`${p.name} played ${C.t} on you!${k==='caddie'?` You must use the ${CLUB[m.c].n}.`:''}`);
-  setNote(p,`You played ${C.t}${who}.`);
+  setNote(p,k==='power'&&S.turn===id&&S.phase==='turn'?'This shot can go up to 125%!':`You played ${C.t}${who}.`);
   S.sfx(k==='gust'?'whoosh':k==='mole'?'thud':k==='mulligan'||k==='power'?'jingle':'aww');
-  showNotice({title:`${p.name}: ${C.t}!`,sub:t===p?C.s:`on ${t.name}${k==='caddie'?` · ${CLUB[m.c].n} only`:''}`,color:p.color,cards:[cardFace(k,{on:true})]});
+  showNotice({title:`${p.name}: ${C.t}!`,sub:t===p?(k==='power'&&S.turn===id&&S.phase==='turn'?'This shot can go up to 125% power':C.s):`on ${t.name}${k==='caddie'?` · ${CLUB[m.c].n} only`:''}`,color:p.color,cards:[cardFace(k,{on:true})]});
   S.banner();S.push();return'';
 }
 // A heckle played earlier on this player, announced now that they're up.
@@ -955,7 +955,7 @@ function banner(p){
 function focus(){
   const pts=[{x:hole.cup.x,y:hole.cup.y}],cur=players.get(S.turn);
   if(fly)pts.push({x:fly.x,y:fly.y});
-  if(cur){pts.push({...cur.ball});if(cur.club){const a=aimDir(cur),r=maxYds(cur.club,cur.ball)*2*hole.k;pts.push({x:cur.ball.x+Math.cos(a)*r,y:cur.ball.y+Math.sin(a)*r})}}
+  if(cur){pts.push({...cur.ball});if(cur.club){const a=aimDir(cur),r=maxYds(cur.club,cur.ball)*2*hole.k*(cur.fx&&cur.fx.power?1.25:1);pts.push({x:cur.ball.x+Math.cos(a)*r,y:cur.ball.y+Math.sin(a)*r})}}
   return pts;
 }
 function standings(){return[...players.values()].sort((a,b)=>a.total-b.total)}
@@ -1007,7 +1007,7 @@ function viewFor(id){
     // inst: picking a club switches the phone straight away (it confirms with the host in the background).
     const b=mine.ball,rec=recommend(b);
     const fl=fxLabels(mine.fx),hk=[noteOf(mine),...fl].filter(Boolean).join(' · '),cad=mine.fx&&mine.fx.caddie;
-    const v={t:'Your shot',s:`${hk?hk+' · ':''}Stroke ${mine.strokes+1} · Par ${hole.par}`,warn:fl.some(x=>!/Power/.test(x)),a:true,inst:!cad,
+    const v={t:'Your shot',boost:mine.fx&&mine.fx.power?1.25:1,s:`${hk?hk+' · ':''}Stroke ${mine.strokes+1} · Par ${hole.par}`,warn:fl.some(x=>!/Power/.test(x)),a:true,inst:!cad,
       chT:'Pick a club',ch:CLUBS.filter(c=>!cad||c.id===cad.club).map(c=>({v:c.id,t:c.n,sk:SKETCH[c.id],rec:!cad&&c.id===rec}))};
     if(!mine.club)return{...v,sel:null};
     return{...v,sel:mine.club,selTxt:CLUB[mine.club].n,selSk:SKETCH[mine.club]};
@@ -1042,6 +1042,6 @@ return{
   barInfo:()=>({t:`Hole ${holeNo}`,s:build?'Building…':`Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`}),
   chip:p=>({text:`${p.strokes}${p.holed?' ✓':''}${(p.cards||[]).length?' '+'🃏'.repeat(p.cards.length):''}`,done:p.holed}),
   banner,focus,scores,phoneView,notice:()=>notice&&{title:notice.title,sub:notice.sub,color:notice.color,cards:notice.cards},
-  _debug:{get build(){return build},get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}
+  _debug:{get build(){return build},get fly(){return fly},get hole(){return hole},setHole:h=>{hole=h},make:makeHole,surf,maxYds,clubAt,CLUBS,recommend}
 };
 };

@@ -388,8 +388,9 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
   const label=(txt,x,y,col)=>{g.font='800 12px Barlow,sans-serif';g.textAlign='right';g.fillStyle=col;g.fillText(txt,x,y)};
   // Guide lines from where the finger went down: Pin (how far to pull for the pin) and 100%.
   function guides(P0,pin,w){
-    const full=P0.y+pullPx();
-    g.setLineDash([5,6]);g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=2;g.beginPath();g.moveTo(10,full);g.lineTo(w-10,full);g.stroke();label('100%',w-12,full-6,'rgba(255,255,255,.8)');
+    const full=P0.y+pullPx(),B=boostOf();
+    g.setLineDash([5,6]);g.strokeStyle=B>1?'rgba(255,210,63,.8)':'rgba(255,255,255,.55)';g.lineWidth=2;g.beginPath();g.moveTo(10,full);g.lineTo(w-10,full);g.stroke();label(B>1?`⚡ ${Math.round(B*100)}%`:'100%',w-12,full-6,B>1?'#ffd23f':'rgba(255,255,255,.8)');
+    if(B>1){const y=P0.y+pullPx()/B;g.strokeStyle='rgba(255,255,255,.45)';g.beginPath();g.moveTo(10,y);g.lineTo(w-10,y);g.stroke();label('100%',w-12,y-6,'rgba(255,255,255,.7)')}
     if(pin!=null&&pin<=100){const py=P0.y+pullPx()*pin/100;g.strokeStyle='#ff4338';g.beginPath();g.moveTo(10,py);g.lineTo(w-10,py);g.stroke();label('Pin',w-12,py-6,'#ff8a80')}
     g.setLineDash([]);
   }
@@ -402,6 +403,7 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
     g.beginPath();g.arc(P[lo].x,P[lo].y,7,0,7);g.fillStyle=col;g.fill();
     const e=P[P.length-1];g.beginPath();g.arc(e.x,e.y,done?10:15,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill();
   }
+  const boostOf=()=>+view.boost||1;
   const depthPow=P=>clamp((Math.max(...P.map(q=>q.y))-P[0].y)/pullPx(),0,1);
   function draw(){
     const r=pad.getBoundingClientRect();g.clearRect(0,0,r.width,r.height);g.lineCap=g.lineJoin='round';
@@ -413,16 +415,16 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
     live=[{x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp}];trace=null;q('.demo').hidden=true;q('.hint').textContent='';draw();e.preventDefault()});
   // While pulling, the power meter fills live.
   pad.addEventListener('pointermove',e=>{if(!live)return;const r=pad.getBoundingClientRect();live.push({x:e.clientX-r.left,y:e.clientY-r.top,t:e.timeStamp});
-    const pw=Math.round(depthPow(live)*100);q('.pow').style.width=`${pw}%`;
+    const bw=Math.round(depthPow(live)*100),pw=Math.round(bw*boostOf());q('.pow').style.width=`${bw}%`;
     const lowest=Math.max(...live.map(p=>p.y)),cur=live[live.length-1].y;
-    q('.feed').textContent=cur<lowest-12?`Power ${pw}% · now flick!`:`Power ${pw}%${pw>=100?' (max)':''}`;draw()});
+    q('.feed').textContent=cur<lowest-12?`Power ${pw}% · now flick!`:`Power ${pw}%${bw>=100?' (max)':''}`;draw()});
   pad.addEventListener('pointerup',()=>{if(!live)return;const pts=live;live=null;
     const s=analyze(pts,pullPx());
     if(s.err){trace=null;draw();q('.pow').style.width='0%';
       q('.feed').textContent=s.err==='pull'?'Pull down to set power, then flick up.':'Swing cancelled: flick up to hit. Pull again.';
       q('.hint').textContent='Pull down to set power… then flick up ↑';return}
     trace={pts,s,pin:view.pin};draw();
-    q('.feed').textContent=`Power ${Math.round(s.p*100)}% · ${lineTxt(s.a,+opts.acc||.6)} · ${curveTxt(s.c)}`;
+    q('.feed').textContent=`Power ${Math.round(s.p*100*boostOf())}% · ${lineTxt(s.a,+opts.acc||.6)} · ${curveTxt(s.c)}`;
     q('.pow').style.width=`${Math.round(s.p*100)}%`;
     try{localStorage.setItem('party-swings',(+localStorage.getItem('party-swings')||0)+1)}catch(e){}
     send({input:{id:uid(),kind:'swing',...s}});
@@ -463,6 +465,9 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
     if(ready){const k2=JSON.stringify([v.selTxt,v.selSk]);if(k2!==selKey){selKey=k2;q('.selTxt').textContent=v.selTxt||'';const box=q('.selSk');box.innerHTML='';if(v.selSk)box.append(sketch(v.selSk))}}
     // The meter is always there while you can swing, so nothing shifts under your finger mid-pull.
     const showDist=ready||(!!trace&&!!trace.s);q('.dist').hidden=!showDist;
+    {const B=boostOf(),tk=B>1?['0%','25%','50%','75%','100%','⚡125%']:['0%','25%','50%','75%','100%'],tq=q('.ticks');
+     if(tq.dataset.k!==tk.join()){tq.dataset.k=tk.join();tq.textContent='';for(const t of tk){const e=document.createElement('span');e.textContent=t;tq.appendChild(e)}}
+     q('.dist').classList.toggle('boost',B>1)}
     const pin=q('.pin');pin.hidden=!(ready&&v.pin!=null);
     if(ready&&v.pin!=null){const at=clamp(v.pin,0,100);pin.style.left=`${at}%`;pin.classList.toggle('r',at>78);pin.classList.toggle('l',at<22);
       pin.querySelector('span').textContent=v.pin>100?'Pin is past 100% ▶':`Pin ${v.pin}%`}
