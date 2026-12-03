@@ -30,6 +30,9 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 // World size, gravity, holes per round, stroke limit before a player picks up. 2 world units = 1 yard.
 // World is wider than tall to fill wide TVs/laptops (was 1000). Par 3/4 holes sit centred (OX); par 5s use the full width.
 const W=1200,H=560,G=600,HOLES=9,PICKUP=10,OX=(W-1000)/2,K5=.78;
+// The ground is painted (and is real, playable ground) past the world edges by this much, so the big screen's
+// camera can frame any hole and still fill a screen of any shape. AX..AX+AW × AY..AY+AH is the whole painted area.
+const PX=260,PY=200,AX=-PX,AY=-PY,AW=W+2*PX,AH=H+2*PY;
 // Tree heights (same units as ball height). A full driver peaks at about 70 and is above 45 for the middle
 // ~60% of its flight, so it clears a course tree unless the tree is right in front of you or right where it lands.
 const TREE_H=45,BIG_TREE_H=58;
@@ -198,7 +201,7 @@ function inPlay(h,x,y){
 function placeTrees(h,th){
   const P=h.pts,k=h.k,out=h.trees,want=Math.round((h.par===3?rnd(3,5):rnd(5,8))*th.trees);
   const fits=(x,y,r,gap)=>{
-    if(x<-10||y<-10||x>W+10||y>H+10)return false;
+    if(x<AX-10||y<AY-10||x>AX+AW+10||y>AY+AH+10)return false;
     for(let j=0;j<P.length-1;j++)if(segDist({x,y},P[j],P[j+1])<h.fw/2+4)return false;
     if(Math.hypot(x-h.gc.x,y-h.gc.y)<Math.max(h.gR+40*k,h.island+r)||Math.hypot(x-h.tee.x,y-h.tee.y)<110*k)return false;
     for(const b of [...h.waters,...h.sand])if(Math.hypot(x-b.x,y-b.y)<r+90&&(inBlob(b,x,y)||b.pts.some(q=>Math.hypot(q.x-x,q.y-y)<r+6)))return false;
@@ -210,7 +213,8 @@ function placeTrees(h,th){
   let n=0;for(let i=0;i<400&&n<want;i++){const r=rnd(20,28)*k,q=side(h.fw/2+rnd(14,Math.max(16,h.rough-r*.6)));if(add(q.x,q.y,r,26,false))n++}
   if(!th.forest)return;
   const base=out.length;
-  for(let i=0;i<500&&out.length<base+Math.round(34*W/1000);i++){const r=rnd(22,32)*k,q=Math.random()<.6?side(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(0,W),y:rnd(0,H)};
+  const forest=Math.round(34*AW*AH/(1000*560));
+  for(let i=0;i<1500&&out.length<base+forest;i++){const r=rnd(22,32)*k,q=Math.random()<.35?side(h.fw/2+h.rough+rnd(r+6,190)):{x:rnd(AX,AX+AW),y:rnd(AY,AY+AH)};
     if([[0,0],[.7,0],[-.7,0],[0,.7],[0,-.7]].every(([a,b])=>!inPlay(h,q.x+a*r,q.y+b*r)))add(q.x,q.y,r,4,true)}
 }
 // Rough radius of a blob (farthest outline point from its centre).
@@ -224,7 +228,7 @@ function blob(cx,cy,rx,ry,amp){
 function inBlob(b,x,y){let ins=false;const P=b.pts;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],c=P[j];if((a.y>y)!==(c.y>y)&&x<(c.x-a.x)*(y-a.y)/(c.y-a.y)+a.x)ins=!ins}return ins}
 function segDist(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy),0,1);return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)}
 function surf(x,y){
-  if(x<0||y<0||x>W||y>H)return hole.isles?'water':'oob';
+  if(x<AX||y<AY||x>AX+AW||y>AY+AH)return hole.isles?'water':'oob';
   for(const w of hole.waters)if(inBlob(w,x,y))return'water';
   for(const st of hole.streams)if(polyDist(st.pts,{x,y})<st.w/2)return'water';
   for(const s of hole.sand)if(inBlob(s,x,y))return'sand';
@@ -272,25 +276,26 @@ function bandPath(c,h,extra){
   c.beginPath();c.arc(h.gc.x,h.gc.y,Math.max(h.gR+h.rough*.7,h.island+h.rough*.5)+extra,0,7);c.fill();
 }
 function paintCourse(h){
-  const mk=()=>{const c=document.createElement('canvas');c.width=W*ART;c.height=H*ART;const g=c.getContext('2d');g.scale(ART,ART);return[c,g]};
+  const mk=()=>{const c=document.createElement('canvas');c.width=AW*ART;c.height=AH*ART;const g=c.getContext('2d');g.scale(ART,ART);g.translate(-AX,-AY);return[c,g]};
   const [cv,g]=mk();const prev=ctx;ctx=g;
   const col=(THEMES[h.theme]||THEMES.classic).colors||{rough:'#3c7a33',oob:'#173318',stripe:'rgba(0,0,0,.18)'};
   const P=h.pts;ctx.lineCap=ctx.lineJoin='round';
   if(h.isles){
     // open water with soft wave lines, then each island: beach, rough, fairway
-    ctx.fillStyle='#2479b8';ctx.fillRect(0,0,W,H);ctx.strokeStyle='rgba(255,255,255,.07)';ctx.lineWidth=3;
-    for(let y=10;y<H;y+=26){ctx.beginPath();for(let x=0;x<=W;x+=20)ctx.lineTo(x,y+Math.sin(x*.03+y)*4);ctx.stroke()}
+    ctx.fillStyle='#2479b8';ctx.fillRect(AX,AY,AW,AH);ctx.strokeStyle='rgba(255,255,255,.07)';ctx.lineWidth=3;
+    for(let y=AY+10;y<AY+AH;y+=26){ctx.beginPath();for(let x=AX;x<=AX+AW;x+=20)ctx.lineTo(x,y+Math.sin(x*.03+y)*4);ctx.stroke()}
     for(const s of h.isles){blobPath(s.o,1+14/blobR(s.o));ctx.fillStyle='rgba(120,200,235,.35)';ctx.fill();
       blobPath(s.o,1+6/blobR(s.o));ctx.fillStyle='#e3cf95';ctx.fill();blobPath(s.o);ctx.fillStyle='#3c7a33';ctx.fill();
       if(s.f){blobPath(s.f,1.04);ctx.fillStyle='#4f9a3e';ctx.fill();blobPath(s.f);ctx.fillStyle='#62b24c';ctx.fill()}}
   }else{
   // rough everywhere, mowing stripes
-  ctx.fillStyle=col.rough;ctx.fillRect(0,0,W,H);
-  ctx.fillStyle='rgba(255,255,255,.04)';for(let x=0;x<W;x+=80)ctx.fillRect(x,0,40,H);
+  ctx.fillStyle=col.rough;ctx.fillRect(AX,AY,AW,AH);
+  ctx.fillStyle='rgba(255,255,255,.04)';for(let x=AX;x<AX+AW;x+=80)ctx.fillRect(x,AY,40,AH);
   // out-of-bounds layer: dark, with the playable band cut out of it (soft edge first, then the band)
-  const [oc,o]=mk();o.fillStyle=col.oob;o.fillRect(0,0,W,H);o.fillStyle=col.stripe;for(let x=-H;x<W;x+=14){o.beginPath();o.moveTo(x,0);o.lineTo(x+H,H);o.lineTo(x+H+6,H);o.lineTo(x+6,0);o.fill()}
+  const [oc,o]=mk();o.fillStyle=col.oob;o.fillRect(AX,AY,AW,AH);o.fillStyle=col.stripe;
+  for(let x=AX-AH;x<AX+AW;x+=14){o.beginPath();o.moveTo(x,AY);o.lineTo(x+AH,AY+AH);o.lineTo(x+AH+6,AY+AH);o.lineTo(x+6,AY);o.fill()}
   o.globalCompositeOperation='destination-out';o.strokeStyle=o.fillStyle='rgba(0,0,0,.5)';bandPath(o,h,6);o.strokeStyle=o.fillStyle='#000';bandPath(o,h,0);
-  ctx.drawImage(oc,0,0,W,H);
+  ctx.drawImage(oc,AX,AY,AW,AH);
   const path=()=>{ctx.beginPath();ctx.moveTo(P[0].x,P[0].y);for(let i=1;i<P.length;i++)ctx.lineTo(P[i].x,P[i].y)};
   path();ctx.strokeStyle='#4f9a3e';ctx.lineWidth=h.fw+10*h.k;ctx.stroke();
   path();ctx.strokeStyle='#62b24c';ctx.lineWidth=h.fw;ctx.stroke();
@@ -320,7 +325,20 @@ function paintCourse(h){
   circle(c.x,c.y,7,'#0b0b0b');
   ctx=prev;return cv;
 }
-function drawCourse(){if(!hole.art)hole.art=paintCourse(hole);ctx.drawImage(hole.art,0,0,W,H)}
+function drawCourse(){if(!hole.art)hole.art=paintCourse(hole);ctx.drawImage(hole.art,AX,AY,AW,AH)}
+// What the big-screen camera should frame: the whole playable hole (fairway + rough band, green surround,
+// islands) with a little margin. While building, the whole world (the build panels are laid out on it).
+function holeBox(h){
+  if(h.bb)return h.bb;
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;const add=(x,y,r=0)=>{x0=Math.min(x0,x-r);y0=Math.min(y0,y-r);x1=Math.max(x1,x+r);y1=Math.max(y1,y+r)};
+  if(h.isles)for(const s of h.isles)for(const q of s.o.pts)add(q.x,q.y,8);
+  else{for(const q of h.pts)add(q.x,q.y,h.fw/2+h.rough);add(h.gc.x,h.gc.y,Math.max(h.gR+h.rough*.7,h.island+h.rough*.5))}
+  const m=30;x0-=m;y0-=m;x1+=m;y1+=m;
+  // don't zoom in too far on short holes
+  const minW=700,minH=360;if(x1-x0<minW){const c=(x0+x1)/2;x0=c-minW/2;x1=c+minW/2}if(y1-y0<minH){const c=(y0+y1)/2;y0=c-minH/2;y1=c+minH/2}
+  return h.bb={x:x0,y:y0,w:x1-x0,h:y1-y0};
+}
+function view(){const lim={x:AX,y:AY,w:AW,h:AH};return build?{x:0,y:0,w:W,h:H,lim}:{...holeBox(hole),lim}}
 // Top-down tree: shadow, canopy of a few overlapping circles, a highlight.
 // Forest trees out of bounds are drawn darker so they sit back.
 function drawTree(t){
@@ -394,7 +412,7 @@ function drawReplay(){
   drawTrail(r.frames.slice(Math.max(0,i-90),i+1).map(q=>({x:q.x,y:q.y-q.z*.35})),.8);
   drawBall(f.x,f.y,f.z,r.color,'',false);
   ctx.textAlign='center';ctx.font='400 26px Bungee,sans-serif';ctx.lineWidth=5;ctx.strokeStyle='rgba(0,0,0,.55)';
-  const blink=Math.floor(performance.now()/450)%2;ctx.strokeText('REPLAY',W/2,40);ctx.fillStyle=blink?'#ff4338':'#fff';ctx.fillText('REPLAY',W/2,40);
+  const blink=Math.floor(performance.now()/450)%2;const bb=holeBox(hole),rx=bb.x+bb.w/2,ry=bb.y+34;ctx.strokeText('REPLAY',rx,ry);ctx.fillStyle=blink?'#ff4338':'#fff';ctx.fillText('REPLAY',rx,ry);
 }
 function startReplay(frames,color){
   replay={frames,color,t:0,speed:.55};
@@ -740,7 +758,7 @@ function mapOps(){
       else ops.push({k:'circle',x:R(sh.x),y:R(sh.y),r:R(sh.r),c:'#2f7d34'})}
     for(const [id,pl] of build.place){const p=owner(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
   }
-  return{w:W,h:H,ops};
+  const bb=holeBox(h);return{x:R(bb.x),y:R(bb.y),w:R(bb.w),h:R(bb.h),ops};   // phone map frames just the hole (bigger to tap)
 }
 // Big screen while building.
 function panel(title,sub,rows,top){
@@ -871,7 +889,7 @@ return{
   words:{start:'Tee off',reset:'Reset hole',newRound:'Skip hole',resetToast:'Hole reset'},
   layout:'swipe',layoutOpts:()=>({pull:T.pull,acc:T.acc}),
   tunables,setTune:(k,v)=>{if(k in T)T[k]=v},
-  W,H,render,update,newPlayer,pickNext,onTurn,onInput,onSideInput,
+  W,H,view,render,update,newPlayer,pickNext,onTurn,onInput,onSideInput,
   teeOff,newRound,resetRound,regenerate,onSetupInput,sharedMap:mapOps,
   round:()=>`${card.join('')}-${holeNo}`,info:()=>`Hole ${holeNo}/${HOLES}`,hudLabel:()=>build?`Hole ${holeNo}/${HOLES} · building…`:`Hole ${holeNo}/${HOLES} · Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`,
   barInfo:()=>({t:`Hole ${holeNo}`,s:build?'Building…':`Par ${hole.par}${hole.theme!=='classic'?' · '+THEMES[hole.theme].n:''}`}),

@@ -30,18 +30,32 @@ $('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textConten
 
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
+// The space between the top HUD and the bottom bar; the camera fills all of it.
+let area={x:0,y:0,w:1,h:1},cam=null;
 function resize(){dpr=Math.min(2,devicePixelRatio||1);cv.width=innerWidth*dpr;cv.height=innerHeight*dpr;
-  const top=mode==='host'?$('#hud').offsetHeight:0,bot=mode==='host'?$('#banner').offsetHeight:0,ah=innerHeight-top-bot;
-  sc=Math.min(innerWidth/game.W,ah/game.H)*.97;ox=(innerWidth-game.W*sc)/2;oy=top+(ah-game.H*sc)/2;}
+  const top=mode==='host'?$('#hud').offsetHeight:0,bot=mode==='host'?$('#banner').offsetHeight:0;
+  area={x:0,y:top,w:innerWidth,h:Math.max(1,innerHeight-top-bot)};}
+// Camera: game.view() says which part of the world must be visible (e.g. the whole hole). It's fitted into the
+// screen area and centred; the rest of the screen shows more of the course around it (kept inside view.lim).
+// It glides to a new view rather than jumping.
+function camera(dt){
+  const t=game.view?game.view():{x:0,y:0,w:game.W,h:game.H};
+  if(!cam)cam={...t};else{const a=Math.min(1,dt*3.5);for(const k of ['x','y','w','h'])cam[k]+=(t[k]-cam[k])*a}
+  sc=Math.min(area.w/cam.w,area.h/cam.h);
+  const vw=area.w/sc,vh=area.h/sc,L=t.lim;let cx=cam.x+cam.w/2,cy=cam.y+cam.h/2;
+  if(L){if(vw<L.w)cx=clampN(cx,L.x+vw/2,L.x+L.w-vw/2);if(vh<L.h)cy=clampN(cy,L.y+vh/2,L.y+L.h-vh/2)}
+  ox=area.x+area.w/2-cx*sc;oy=area.y+area.h/2-cy*sc;
+}
+const clampN=(v,a,b)=>Math.max(a,Math.min(b,v));
 addEventListener('resize',resize);
-function render(){
-  if(mode==='phone')return;
+function render(dt){
+  if(mode==='phone')return;camera(dt||0);
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0c0e0b';ctx.fillRect(0,0,innerWidth,innerHeight);
   ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*ox,dpr*oy);
   game.render(ctx);
 }
 let last=performance.now();
-function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render();requestAnimationFrame(loop)}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render(dt);requestAnimationFrame(loop)}
 
 /* ---------- players, the ★ Host, turns ---------- */
 function addPlayer(id,name){
@@ -280,11 +294,12 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
   function drawMap(){
     if(mb.hidden||!shared)return;const M=shared,w=mb.clientWidth,h=w*M.h/M.w,d=Math.min(2,devicePixelRatio||1);
     if(mc.width!==Math.round(w*d)){mc.width=Math.round(w*d);mc.height=Math.round(h*d)}mc.style.height=h+'px';
-    const s=w/M.w;mg.setTransform(d*s,0,0,d*s,0,0);mg.lineCap=mg.lineJoin='round';
+    // The map may show just part of the world (M.x, M.y = its top-left corner in world units).
+    const s=w/M.w,X=+M.x||0,Y=+M.y||0;mg.setTransform(d*s,0,0,d*s,-X*d*s,-Y*d*s);mg.lineCap=mg.lineJoin='round';
     const path=pts=>{mg.beginPath();pts.forEach((p,i)=>i?mg.lineTo(+p[0],+p[1]):mg.moveTo(+p[0],+p[1]))};
     let mine=null;
     for(const o of M.ops||[]){
-      if(o.k==='fill'){mg.fillStyle=o.c;mg.fillRect(0,0,M.w,M.h)}
+      if(o.k==='fill'){mg.fillStyle=o.c;mg.fillRect(X,Y,M.w,M.h)}
       else if(o.k==='line'){path(o.pts||[]);mg.strokeStyle=o.c;mg.lineWidth=+o.w;mg.stroke()}
       else if(o.k==='poly'){path(o.pts||[]);mg.closePath();mg.fillStyle=o.c;mg.fill()}
       else if(o.k==='circle'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.fillStyle=o.c;mg.fill()}
@@ -301,7 +316,7 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
     mg.beginPath();mg.arc(+x,+y,r,0,7);mg.fillStyle=c;mg.fill();mg.lineWidth=r*.28;mg.strokeStyle=own?'#fff':'rgba(0,0,0,.6)';mg.stroke();
     mg.fillStyle='#111';mg.font=`800 ${r*1.1}px Barlow,sans-serif`;mg.textAlign='center';mg.textBaseline='middle';mg.fillText(String(sym||'').slice(0,2),+x,+y+r*.05);mg.textBaseline='alphabetic';
   }
-  mc.addEventListener('pointerdown',e=>{if(!shared||mb.hidden)return;e.preventDefault();const r=mc.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*shared.w,y=(e.clientY-r.top)/r.height*shared.h;
+  mc.addEventListener('pointerdown',e=>{if(!shared||mb.hidden)return;e.preventDefault();const r=mc.getBoundingClientRect(),x=(+shared.x||0)+(e.clientX-r.left)/r.width*shared.w,y=(+shared.y||0)+(e.clientY-r.top)/r.height*shared.h;
     const prev=(shared.ops||[]).find(o=>o.k==='mark'&&o.id===me());pendTap={x,y,c:prev?prev.c:'#fff',sym:prev?prev.sym:'',t:Date.now()};drawMap();
     send({input:{id:uid(),kind:'tap',x:Math.round(x),y:Math.round(y)}})});
   new ResizeObserver(()=>drawMap()).observe(mb);
