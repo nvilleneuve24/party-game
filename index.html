@@ -3,11 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pocket Tee</title>
 <!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
-<meta name="app-v" content="10">
+<meta name="app-v" content="11">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
@@ -74,10 +74,12 @@
   <div class="bn-who"><div class="big" id="bnTitle"></div><div class="note" id="bnSub"></div></div>
   <div class="bn-stats" id="bnStats"></div></div>
 <div id="toast"></div>
+<!-- Big-screen card pop-up: someone earned / picked / played a heckle card. -->
+<div id="notice"><div class="big" id="ntTitle"></div><div class="note" id="ntSub"></div><div id="ntCards"></div></div>
 <div id="lpad" class="lctl"></div>
 
 <section id="phone">
-  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme" class="nm"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><button class="alt" id="pScoreBtn" hidden>Scores</button><button class="alt" id="pMenuBtn" hidden aria-label="Host menu">☰</button></div>
+  <div class="ph-top"><div class="me"><span class="dot" id="pdot"></span><span id="pme" class="nm"></span><span class="crown" id="pcrown" hidden>★ Host</span></div><button class="go" id="pCardBtn" hidden>🃏</button><button class="alt" id="pScoreBtn" hidden>Scores</button><button class="alt" id="pMenuBtn" hidden aria-label="Host menu">☰</button></div>
   <p class="ph-info" id="pinfo"></p>
   <div><h2 id="pstatus">Finding the game…</h2><p id="psub">Make sure the code matches the big screen.</p></div>
   <button class="go" id="pGo" hidden></button>
@@ -98,6 +100,12 @@
   </div>
 </section>
 
+<section id="pcards" class="layer" style="z-index:8">
+  <div class="card">
+    <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Heckle cards</h2><button class="alt sm" id="pcClose" aria-label="Close cards">✕</button></div>
+    <div id="pcBody"></div>
+  </div>
+</section>
 <section id="pscores" class="layer" style="z-index:7">
   <div class="card">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Scoreboard</h2><button class="alt sm" id="psClose" aria-label="Close scores">✕</button></div>
@@ -123,8 +131,8 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js?v=10"></script>
-<script src="js/sfx.js?v=10"></script>
-<script src="js/games/golf.js?v=10"></script>
-<script src="js/party.js?v=10"></script>
+<script src="js/net.js?v=11"></script>
+<script src="js/sfx.js?v=11"></script>
+<script src="js/games/golf.js?v=11"></script>
+<script src="js/party.js?v=11"></script>
 </body></html>

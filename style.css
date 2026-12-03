@@ -91,7 +91,7 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .ph-top .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .crown{flex:none;white-space:nowrap}
 #pMenuBtn{flex:none;width:46px;min-height:40px;padding:0;font-size:20px}
-#pScoreBtn{flex:none;min-height:40px;padding:0 14px;font-size:15px}
+#pScoreBtn{flex:none;min-height:40px;padding:0 10px;font-size:14px}
 /* phone scoreboard (between holes inline, any time from the Scores button) */
 .pscore table{width:100%;border-collapse:collapse;font-weight:700;margin-top:6px}
 .pscore td,.pscore th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
@@ -172,3 +172,28 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .pscore td:last-child,.pscore th:last-child{padding-right:10px}
 .pscore td:first-child .row span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pScoreInline{flex:0 1 auto;min-height:0;overflow:auto;padding:14px 16px;width:100%}
+/* heckle cards: one card face (big screen pop-up + phone hand) */
+.hcard{display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;background:linear-gradient(160deg,#ffe27a,#ffc93f);color:#1a1400;border-radius:16px;padding:14px 12px;box-shadow:0 8px 24px rgba(0,0,0,.45),inset 0 0 0 3px rgba(255,255,255,.5);font:inherit;border:0;width:100%}
+.hcard .hi{font-size:34px;line-height:1}
+.hcard b{font-family:Bungee,sans-serif;font-weight:400;font-size:20px}
+.hcard small{font-size:14px;font-weight:700;color:#4a3d00}
+.hcard.on{box-shadow:0 0 0 4px #fff,0 8px 30px rgba(255,210,63,.6)}
+.hcard.off{opacity:.35;filter:grayscale(.6)}
+#notice{position:fixed;left:50%;top:84px;transform:translateX(-50%) translateY(-12px);z-index:5;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
+  background:rgba(9,11,8,.92);border:1px solid var(--line);border-radius:20px;padding:16px 20px;text-align:center;min-width:300px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#notice.on{opacity:1;transform:translateX(-50%)}
+#notice .big{font-size:clamp(20px,2.2vw,30px)}
+#notice .note{font-size:16px;font-weight:700;margin-top:2px}
+#ntCards{display:flex;gap:14px;justify-content:center;margin-top:12px}
+#ntCards .hcard{width:clamp(150px,13vw,210px)}
+/* phone hand */
+#pCardBtn{flex:none;min-height:40px;padding:0 10px;font-size:15px;background:#ffd23f;color:#1a1400}
+#pCardBtn.glow{animation:cardGlow 1s ease-in-out infinite}
+@keyframes cardGlow{50%{box-shadow:0 0 0 4px rgba(255,210,63,.5),0 0 18px rgba(255,210,63,.8)}}
+#pcards .card{width:min(460px,100%);max-height:calc(100% - 20px);overflow:auto}
+#pcards{background:rgba(0,0,0,.65)}
+#pcBody{display:grid;gap:10px;margin-top:12px}
+#pcBody .hT{font-weight:800;color:var(--dim);margin:4px 0 0}
+#pcBody button.tgt{display:flex;align-items:center;gap:10px;min-height:52px;font-size:18px;padding:0 16px}
+#pcBody button:disabled{opacity:.45}
+@media (prefers-reduced-motion:reduce){#pCardBtn.glow{animation:none}}

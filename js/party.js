@@ -55,7 +55,17 @@ function render(dt){
   game.render(ctx);
 }
 let last=performance.now();
-function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render(dt);requestAnimationFrame(loop)}
+// Big-screen card pop-up (game.notice(): {title, sub, color, cards:[{i,t,s,on,off}]}).
+let nKey='';
+function drawNotice(){const n=mode==='host'&&game.notice?game.notice():null,k=JSON.stringify(n);if(k===nKey)return;nKey=k;
+  const el=$('#notice');el.classList.toggle('on',!!n);if(!n)return;
+  $('#ntTitle').textContent=n.title||'';$('#ntTitle').style.color=n.color||'#fff';$('#ntSub').textContent=n.sub||'';
+  const box=$('#ntCards');box.innerHTML='';for(const c of n.cards||[])box.appendChild(cardEl(c))}
+// One card face (big screen and phones). Text via textContent.
+function cardEl(c,tag='div'){const d=document.createElement(tag);d.className='hcard'+(c.on?' on':'')+(c.off?' off':'');
+  const i=document.createElement('span');i.className='hi';i.textContent=c.i||'🃏';const t=document.createElement('b');t.textContent=c.t||'';
+  const s=document.createElement('small');s.textContent=c.s||'';d.append(i,t,s);return d}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render(dt);drawNotice();requestAnimationFrame(loop)}
 
 /* ---------- players, the ★ Host, turns ---------- */
 function addPlayer(id,name){
@@ -76,9 +86,10 @@ function nextTurn(){
   updateBanner();chips();push();if(fresh)Sfx.play('turn');
 }
 function handleInput(id,m){
+  // Calls, card picks and card plays can come from anyone at any time; the game decides if they count.
+  if(m&&['call','card','pick'].includes(m.kind)&&game.onSideInput){game.onSideInput(id,m);chips();updateBanner();return}
   if(phase==='setup'){if(game.onSetupInput)game.onSetupInput(id,m);return}
   if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}
-  else if(game.onSideInput){game.onSideInput(id,m);chips()}   // players who aren't up (e.g. calling the shot)
 }
 // The game's round functions return true when it starts a setup phase; it calls nextTurn() itself when that's done.
 function teeOff(){if(!$('#lobby').classList.contains('on')||!players.size)return;$('#lobby').classList.remove('on');turn=null;if(game.teeOff())afterSetupStart();else nextTurn()}
@@ -284,7 +295,7 @@ function sketch(sk){
 }
 /* Controller: club choices → distance meter + aim + swipe pad. Your swipe stays drawn until your next turn,
    showing the pull-down (dim), the flick (coloured by power) and a dashed straight line to compare the bend. */
-function Controller(root,send,{phone=false,me=()=>null}={}){
+function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
   root.appendChild($('#ctlTpl').content.cloneNode(true));
   const q=s=>root.querySelector(s),pad=q('.pad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
   let aim=0,active=false,view={},opts={},trace=null,live=null,chKey='',stKey='',selKey='',holdT=null;
@@ -399,6 +410,7 @@ function Controller(root,send,{phone=false,me=()=>null}={}){
         if(c.sk)b.append(sketch(c.sk));else if(c.s){const sm=document.createElement('small');sm.textContent=c.s;b.append(sm)}
         if(c.rec){const r=document.createElement('span');r.className='recTag';r.textContent='Recommended';b.append(r)}
         b.onclick=()=>{
+          if(c.local){local(c.local);return}   // handled on this device (e.g. open the card hand)
           if(c.k){b.classList.add('picked');send({input:{id:uid(),kind:c.k,v:c.v}});return}   // calls/cards: host's next update confirms
           if(view.inst){pendSel=c.v;pendInfo=c;pendT=Date.now()+4000;send({input:{id:uid(),kind:'choose',v:c.v}});update(view,opts);return}
           // Other picks: light the tapped button and lock the list until the next question arrives.
@@ -439,7 +451,7 @@ let pAim=0,lastRound='',pName='',lastHostSt=null,lastHostAt=0,connecting=false,l
 const pctl=Controller($('#pctl'),m=>{if(!rr)return;
   if(typeof m.aim==='number'){pAim=m.aim;rr.presence({aim:pAim}).catch(()=>{})}
   if(m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='Swing didn’t send. Try again.'});
-},{phone:true,me:()=>pid});
+},{phone:true,me:()=>pid,local:w=>{if(w==='cards')setHand(true)}});
 const sendCmd=(c,extra)=>rr&&rr.presence({cmd:{id:uid(),c,...extra}}).catch(()=>{});
 function phoneRender(){
   if(!rr)return;const pe=rr.peers();
@@ -462,6 +474,7 @@ function phoneRender(){
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
   fillOpts(lead&&st.ph==='lobby'&&st.menu);
+  renderHand(v.hand);
   // Scores: shown right on the phone between holes, and behind the Scores button the rest of the time.
   const sc=st.sc,me=mine?mine.n:'';$('#pScoreBtn').hidden=!sc;
   const inl=$('#pScoreInline');inl.hidden=!(sc&&st.ph==='done');if(!inl.hidden)fillScores(inl,sc,me);
@@ -483,6 +496,40 @@ function fillScores(box,sc,me){
     for(const v of r.v){const c=tr.insertCell();c.className='n';c.textContent=v}}
   box.appendChild(t);
 }
+/* ---------- phone: 🃏 card hand ----------
+   Tap a card → (pick a player → pick a club for Caddie) → confirm. A new card offer opens the sheet by itself. */
+let handOpen=false,hand=null,hSel={},hKey='',offerKey='';
+const setHand=open=>{handOpen=open;if(open)hSel={};$('#pcards').classList.toggle('on',open);hKey='';drawHand()};
+function renderHand(h){hand=h||null;const n=h?h.cards.length:0,b=$('#pCardBtn');
+  b.hidden=!(h&&(n||h.offer));b.textContent=h&&h.offer?'🃏 New!':`🃏 ${n}`;b.classList.toggle('glow',!!(h&&h.offer));
+  const ok=h&&h.offer?JSON.stringify(h.offer):'';if(ok&&ok!==offerKey){offerKey=ok;setHand(true);try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(e){}}if(!ok)offerKey='';
+  if(handOpen&&!h)setHand(false);else drawHand()}
+function drawHand(){
+  if(!handOpen)return;const h=hand,box=$('#pcBody'),k=JSON.stringify([h,hSel]);if(k===hKey)return;hKey=k;box.innerHTML='';
+  const title=t=>{const e=document.createElement('p');e.className='hT';e.textContent=t;box.appendChild(e)};
+  const btn=(t,f,cls='')=>{const b=document.createElement('button');b.className=cls;b.textContent=t;b.onclick=f;box.appendChild(b);return b};
+  const sendIn=m=>{if(rr)rr.presence({input:{id:uid(),...m}}).catch(()=>{})};
+  if(!h){title('No cards right now.');return}
+  if(h.offer){title('You earned a heckle card! Pick one:');
+    for(const c of h.offer){const e=cardEl(c,'button');e.onclick=()=>{sendIn({kind:'pick',v:c.k});setHand(false)};box.appendChild(e)}return}
+  const card=hSel.card&&h.cards.find(c=>c.k===hSel.card);
+  if(!card){title(h.cards.length?'Your cards: tap one to play it':'No cards yet: call shots right to earn them.');
+    for(const c of h.cards){const e=cardEl(c,'button');e.onclick=()=>{hSel={card:c.k};hKey='';drawHand()};box.appendChild(e)}return}
+  box.appendChild(cardEl(card));
+  if(card.to==='other'&&!hSel.t){title('Select player to use card on');
+    for(const t of h.targets){const b=btn('',()=>{hSel={...hSel,t:t.id};hKey='';drawHand()},'tgt');const d=document.createElement('span');d.className='dot';d.style.background=t.c;
+      const nm=document.createElement('span');nm.textContent=t.n+(t.busy&&card.k!=='mole'?' (heckle waiting)':'');b.append(d,nm);if(t.busy&&card.k!=='mole')b.disabled=true}
+    if(!h.targets.length)title('Nobody to play it on right now.');
+    btn('Back',()=>{hSel={};hKey='';drawHand()},'alt');return}
+  if(card.club&&!hSel.c){title('Pick the club they must use');
+    for(const c of h.clubs)btn(c.t,()=>{hSel={...hSel,c:c.v};hKey='';drawHand()},'tgt');
+    btn('Back',()=>{hSel={card:hSel.card};hKey='';drawHand()},'alt');return}
+  const tg=h.targets.find(t=>t.id===hSel.t),cl=h.clubs.find(c=>c.v===hSel.c);
+  title(`Play ${card.t}${tg?` on ${tg.n}`:''}${cl?` (${cl.t} only)`:''}?`);
+  const go=btn(h.live?'Confirm':'Wait for the hole to start',()=>{sendIn({kind:'card',v:card.k,t:hSel.t,c:hSel.c});setHand(false)},'go');go.disabled=!h.live;
+  btn('Back',()=>{hSel={};hKey='';drawHand()},'alt');
+}
+$('#pCardBtn').onclick=()=>setHand(true);$('#pcClose').onclick=()=>setHand(false);
 let psOpen=false;
 const setPScores=open=>{psOpen=open;$('#pscores').classList.toggle('on',open);if(open&&lastHostSt&&lastHostSt.sc){$('#pScoreSheet').dataset.k='';fillScores($('#pScoreSheet'),lastHostSt.sc,(((lastHostSt.pl||[]).find(x=>x.id===pid))||{}).n||'')}};
 $('#pScoreBtn').onclick=()=>setPScores(true);$('#psClose').onclick=()=>setPScores(false);
