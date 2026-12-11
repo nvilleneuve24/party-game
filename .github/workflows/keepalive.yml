@@ -1,0 +1,19 @@
+# Free Supabase projects pause after ~7 days without database use, and then phones can't connect
+# ("can't connect to the game server"). This reads one row every 3 days so the project never looks idle.
+# The key below is the same publishable (public) key the game already ships in js/net.js.
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: '17 15 */3 * *'   # every 3 days, 15:17 UTC
+  workflow_dispatch: {}        # "Run workflow" button in the Actions tab
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the keepalive row
+        run: |
+          out=$(curl -sS --fail --retry 3 --retry-delay 20 -m 30 \
+            "https://pgtethtszasghevmaboh.supabase.co/rest/v1/keepalive?select=id" \
+            -H "apikey: sb_publishable_mLLzkUlO3yfaxeEcNU4QjQ_6uZ-wrR5")
+          echo "$out"
+          echo "$out" | grep -q '"id":1'
