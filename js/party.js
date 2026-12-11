@@ -65,7 +65,11 @@ function drawNotice(){const n=mode==='host'&&game.notice?game.notice():null,k=JS
 function cardEl(c,tag='div'){const d=document.createElement(tag);d.className='hcard'+(c.on?' on':'')+(c.off?' off':'');
   const i=document.createElement('span');i.className='hi';i.textContent=c.i||'🃏';const t=document.createElement('b');t.textContent=c.t||'';
   const s=document.createElement('small');s.textContent=c.s||'';d.append(i,t,s);return d}
-function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;game.update(dt);render(dt);drawNotice();requestAnimationFrame(loop)}
+// The loop always schedules the next frame first, and the game logic, drawing and the card pop-up each run on their own:
+// a drawing error on an older browser (TV browsers lag behind) must never freeze the game's timers and turns.
+let loopErr=0;
+function loop(t){requestAnimationFrame(loop);const dt=Math.min(.05,(t-last)/1000)||0;last=t;
+  for(const f of [()=>game.update(dt),()=>render(dt),drawNotice])try{f()}catch(e){if(loopErr++<3){console.error(e);if(mode==='host')toast('Display glitch on this screen',String(e&&e.message||e).slice(0,80))}}}
 
 /* ---------- players, the ★ Host, turns ---------- */
 function addPlayer(id,name){
