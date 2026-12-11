@@ -333,15 +333,17 @@ function paintCourse(h){
     blobPath(s,1.12);ctx.fillStyle='#4a9439';ctx.fill();
     blobPath(s,1,0,2.5);ctx.fillStyle='#b59c62';ctx.fill();
     blobPath(s);ctx.fillStyle='#ead79f';ctx.fill();ctx.strokeStyle='#c8b077';ctx.lineWidth=2;ctx.stroke();
-    blobPath(s,.55,-4,-3);ctx.fillStyle='rgba(255,255,255,.2)';ctx.fill()}
+    blobPath(s,.55,-4,-3);ctx.fillStyle='rgba(255,255,255,.2)';ctx.fill();
+    if(s.by){blobPath(s,1+4/blobR(s));ctx.strokeStyle=s.by;ctx.lineWidth=3;ctx.stroke()}}
   for(const w of h.waters){
     blobPath(w,1.07);ctx.fillStyle='#3b7d33';ctx.fill();
     blobPath(w);ctx.fillStyle='#2f8fd2';ctx.fill();
     blobPath(w,.72,3,4);ctx.fillStyle='#1b6fae';ctx.fill();
-    blobPath(w,.3,-14,-10);ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill()}
+    blobPath(w,.3,-14,-10);ctx.fillStyle='rgba(255,255,255,.16)';ctx.fill();
+    if(w.by){blobPath(w,1+4/blobR(w));ctx.strokeStyle=w.by;ctx.lineWidth=3;ctx.stroke()}}
   // Streams: a muddy bank, the water, a glint down the middle.
   for(const st of h.streams){const line=(w,c)=>{ctx.beginPath();st.pts.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.strokeStyle=c;ctx.lineWidth=w;ctx.lineCap=ctx.lineJoin='round';ctx.stroke()};
-    line(st.w+8,'#3b6e2f');line(st.w,'#2f8fd2');line(st.w*.3,'rgba(255,255,255,.22)')}
+    if(st.by)line(st.w+15,st.by);line(st.w+8,'#3b6e2f');line(st.w,'#2f8fd2');line(st.w*.3,'rgba(255,255,255,.22)')}
   const t=h.tee,tk=h.k;ctx.fillStyle='#74c25a';ctx.fillRect(t.x-26*tk,t.y-20*tk,52*tk,40*tk);circle(t.x-8*tk,t.y-14*tk,4,'#fff');circle(t.x-8*tk,t.y+14*tk,4,'#fff');
   circle(c.x,c.y,7,'#0b0b0b');
   ctx=prev;return cv;
@@ -367,6 +369,7 @@ function drawTree(t){
   for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.38,t.y+Math.sin(a)*t.r*.38,t.r*.66,t.dark?'#0c240e':'#123816')}
   for(let i=0;i<5;i++){const a=t.s+i*1.26;circle(t.x+Math.cos(a)*t.r*.36,t.y+Math.sin(a)*t.r*.36,t.r*.56,t.dark?'#1d4d21':'#2f7d34')}
   circle(t.x,t.y,t.r*.6,t.dark?'#245a28':'#3b9440');circle(t.x-t.r*.22,t.y-t.r*.26,t.r*.32,'rgba(255,255,255,.18)');
+  if(t.by){ctx.beginPath();ctx.arc(t.x,t.y,t.r*1.06,0,7);ctx.strokeStyle=t.by;ctx.lineWidth=3;ctx.stroke()}   // who planted it
 }
 function drawWind(){
   if(build)return;
@@ -391,10 +394,15 @@ function drawCardFx(cfx,cur){
     for(let i=0;i<14;i++){const x=bb.x+((i*131+t*25)%(bb.w+200))-100,y=bb.y+((i*71)%bb.h),r=90+(i%4)*30;
       const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,'rgba(240,244,246,.55)');g.addColorStop(1,'rgba(240,244,246,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill()}
     drawBall(cur.ball.x,cur.ball.y,0,cur.color,cur.name,true)}
-  if(moleFx){const e=(performance.now()-moleFx.t0)/1000;if(e>2.2)moleFx=null;else{const m=moleFx,pop=Math.min(1,e*3)*(e>1.6?Math.max(0,(2.2-e)/.6):1);
+  if(moleFx){const e=(performance.now()-moleFx.t0)/1000,end=moleFx.hit?2.8:2.2;if(e>end)moleFx=null;else{const m=moleFx,pop=Math.min(1,e*3)*(e>end-.6?Math.max(0,(end-e)/.6):1);
     ctx.setLineDash([5,6]);ctx.strokeStyle='rgba(255,255,255,.8)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(m.x0,m.y0);ctx.lineTo(m.x1,m.y1);ctx.stroke();ctx.setLineDash([]);
     circle(m.x0,m.y0+4,16,'#6b4a2b');circle(m.x0,m.y0+4,11,'#3d2a17');
-    if(pop>0){const y=m.y0-8*pop;circle(m.x0,y,10*pop,'#5c4636');circle(m.x0-4*pop,y-3*pop,1.8*pop,'#111');circle(m.x0+4*pop,y-3*pop,1.8*pop,'#111');circle(m.x0,y+3*pop,3*pop,'#f29bb0')}}}
+    if(pop>0){const y=m.y0-8*pop;circle(m.x0,y,10*pop,'#5c4636');circle(m.x0-4*pop,y-3*pop,1.8*pop,'#111');circle(m.x0+4*pop,y-3*pop,1.8*pop,'#111');circle(m.x0,y+3*pop,3*pop,'#f29bb0')}
+    if(m.hit){const out=clamp((e-.3)/.6,0,1),back=clamp((e-1.7)/.6,0,1),f=out*(1-back),bx=m.x0+(m.x1-m.x0)*f,by=m.y0+(m.y1-m.y0)*f;
+      if(e>.9&&e<1.9){const q=(e-.9),col=m.hit==='water'?'rgba(170,220,255,':m.hit==='sand'?'rgba(240,220,160,':'rgba(255,90,80,';
+        for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(m.x1,m.y1,6+(q*30+i*8)%26,0,7);ctx.strokeStyle=col+(.8-q*.7)+')';ctx.lineWidth=2.5;ctx.stroke()}
+        ctx.font='800 20px Barlow,sans-serif';ctx.textAlign='center';ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.6)';ctx.strokeText('+1',m.x1,m.y1-18-q*10);ctx.fillStyle='#ff6b5f';ctx.fillText('+1',m.x1,m.y1-18-q*10)}
+      if(e<.9||e>1.7)circle(bx,by,5,'#fff')}}}
 }
 function drawPin(){const c=hole.cup;ctx.strokeStyle='rgba(0,0,0,.3)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(c.x,c.y);ctx.lineTo(c.x+18,c.y+8);ctx.stroke();
   ctx.strokeStyle='#f2f2f2';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(c.x,c.y);ctx.lineTo(c.x,c.y-44);ctx.stroke();
@@ -581,7 +589,7 @@ const CARDS={
   gust:{t:'Gust',i:'💨',s:'Their next shot: +8 mph wind',to:'other'},
   fog:{t:'Fog',i:'🌫️',s:'Their next shot: fog hides the course and aim line',to:'other'},
   caddie:{t:'Caddie',i:'🎒',s:'You pick the club for their next shot',to:'other',club:true},
-  mole:{t:'Mole',i:'🕳️',s:'Shoves their ball a little, right now',to:'other'},
+  mole:{t:'Mole',i:'🕳️',s:'Shoves their ball a random way, right now. Into a hazard = +1 stroke',to:'other'},
   mulligan:{t:'Mulligan',i:'↩️',s:'Undo your last shot: ball back, stroke back',to:'self'},
   power:{t:'Power swing',i:'⚡',s:'Your shot can go up to 125% power (this one if you’re up)',to:'self'},
   hazard:{t:'Extra hazard',i:'🚧',s:'Place a 2nd hazard when the next hole is built',to:'self'}};
@@ -649,15 +657,27 @@ function playCard(id,m){
     S.sfx('jingle');S.banner();S.push();return''}
   if(k==='power')p.fx.power=true;
   if(k==='hazard')p.bonusHaz=true;
-  if(k==='mole'){const b=t.ball;for(let i=0;i<80;i++){const a=rnd(0,6.28),d=rnd(28,48)*hole.k,x=b.x+Math.cos(a)*d,y=b.y+Math.sin(a)*d,s=surf(x,y);
-      if(s!=='water'&&s!=='oob'&&Math.hypot(x-hole.cup.x,y-hole.cup.y)>12){moleFx={x0:b.x,y0:b.y,x1:x,y1:y,t0:performance.now()};t.ball={x,y};break}}}
+  let moleMsg='';
+  if(k==='mole'){const r=moleShove(t);moleMsg=r?` · ${r}! +1 stroke, ball back where it was`:''}
   if(k==='mulligan'){p.ball={...p.prev.ball};p.strokes=p.prev.strokes;p.prev=null}
   const who=t===p?'':` on ${t.name}`;
   if(t!==p)setNote(t,`${p.name} played ${C.t} on you!${k==='caddie'?` You must use the ${CLUB[m.c].n}.`:''}`);
   setNote(p,k==='power'&&S.turn===id&&S.phase==='turn'?'This shot can go up to 125%!':`You played ${C.t}${who}.`);
   S.sfx(k==='gust'?'whoosh':k==='mole'?'thud':k==='mulligan'||k==='power'?'jingle':'aww');
-  showNotice({title:`${p.name}: ${C.t}!`,sub:t===p?(k==='power'&&S.turn===id&&S.phase==='turn'?'This shot can go up to 125% power':C.s):`on ${t.name}${k==='caddie'?` · ${CLUB[m.c].n} only`:''}`,color:p.color,cards:[cardFace(k,{on:true})]});
+  if(moleMsg)setNote(t,`${p.name}’s mole knocked your ball ${moleShove.last}! +1 stroke.`);
+  showNotice({title:`${p.name}: ${C.t}!`,sub:t===p?(k==='power'&&S.turn===id&&S.phase==='turn'?'This shot can go up to 125% power':C.s):`on ${t.name}${k==='caddie'?` · ${CLUB[m.c].n} only`:''}${moleMsg}`,color:p.color,cards:[cardFace(k,{on:true})]});
   S.banner();S.push();return'';
+}
+// Mole: shoves the ball 14–24 yds in a random direction. If it rolls into sand, water or out of bounds on the way
+// (a hazard it wasn't already in), that costs a stroke and the ball goes back where it was. Returns the hazard name or ''.
+function moleShove(t){
+  const b=t.ball,s0=surf(b.x,b.y),NAME={sand:'into the sand',water:'into the water',oob:'out of bounds'};let a=0,d=0,end=null;
+  for(let i=0;i<20;i++){a=rnd(0,6.28);d=rnd(28,48)*hole.k;end={x:b.x+Math.cos(a)*d,y:b.y+Math.sin(a)*d};if(Math.hypot(end.x-hole.cup.x,end.y-hole.cup.y)>12)break}
+  let hit=null;for(let u=3;u<d+3;u+=3){u=Math.min(u,d);const x=b.x+Math.cos(a)*u,y=b.y+Math.sin(a)*u,sf=surf(x,y);if(NAME[sf]&&sf!==s0){hit={x,y,sf};break}}
+  if(!hit){moleFx={x0:b.x,y0:b.y,x1:end.x,y1:end.y,t0:performance.now()};t.ball=end;return''}
+  moleFx={x0:b.x,y0:b.y,x1:hit.x,y1:hit.y,hit:hit.sf,t0:performance.now()};
+  t.strokes++;if(t.strokes>=T.pickup){pickUp(t);const id=[...players].find(([,o])=>o===t)[0];if(S.turn===id&&S.phase==='turn'){S.phase='busy';later(advance,2500)}}
+  return moleShove.last=NAME[hit.sf];
 }
 // A heckle played earlier on this player, announced now that they're up.
 function revealHeckle(t,hd){const by=players.get(hd.by),C=CARDS[hd.k],bn=by?by.name:'Someone';
@@ -784,11 +804,12 @@ function touches(A,B,gap=8){
   const pts=S=>S.b?S.b.pts:S.st.pts;
   return pts(A).some(p=>near(B,p,gap))||pts(B).some(p=>near(A,p,gap));
 }
-// Hazards can sit close together but never overlap water or another player's hazard.
+// Hazards can sit right next to each other but never overlap water or another player's hazard.
 function overlapErr(id,sh){
-  if(hole.waters.some(w=>touches(sh,{b:w}))||hole.streams.some(st=>touches(sh,{st})))return'That’s on top of the water. Move it over a bit.';
+  // gap 1: hazards may sit right against each other (a wall of trees), they just can't overlap
+  if(hole.waters.some(w=>touches(sh,{b:w},1))||hole.streams.some(st=>touches(sh,{st},1)))return'That’s on top of the water. Move it over a bit.';
   for(const [oid,o] of build.place){if(oid===id||!o.shape)continue;
-    if(touches(sh,o.shape)){const p=owner(oid);if(owner(id)===p)return'Too close to your other hazard. Move it over a bit.';return`Too close to ${p?p.name+'’s':'another'} ${HAZ[o.type].t.toLowerCase()}. Move it over a bit.`}}
+    if(touches(sh,o.shape,1)){const p=owner(oid);if(owner(id)===p)return'That overlaps your other hazard. Move it over a bit.';return`That overlaps ${p?p.name+'’s':'another'} ${HAZ[o.type].t.toLowerCase()}. Move it over a bit.`}}
   return'';
 }
 function onSetupInput(id,m){
@@ -849,10 +870,11 @@ function buildTick(){
 // that a new hazard covers are cleared away; players' own hazards never overlap (checked when placed).
 function realizeHazards(){
   const h=hole,moved=[];
-  for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
+  for(const [pid,pl] of build.place){const sh=pl.shape;if(!sh)continue;const by=(owner(pid)||{}).color||null;
+    if(sh.b)sh.b.by=by;if(sh.st)sh.st.by=by;
     h.sand=h.sand.filter(o=>o.player||!touches(sh,{b:o},2));
     h.trees=h.trees.filter(t=>{if(t.dark||t.player||!touches(sh,{x:t.x,y:t.y,r:t.r},2))return true;moved.push(t);return false});
-    if(sh.type==='tree')h.trees.push({x:sh.x,y:sh.y,r:sh.r,h:BIG_TREE_H,s:rnd(0,6.28),dark:false,player:true});
+    if(sh.type==='tree')h.trees.push({x:sh.x,y:sh.y,r:sh.r,h:BIG_TREE_H,s:rnd(0,6.28),dark:false,player:true,by});
     else if(sh.type==='bunker'){sh.b.player=true;h.sand.push(sh.b)}
     else if(sh.type==='pond')h.waters.push(sh.b);
     else h.streams.push(sh.st)}
@@ -885,13 +907,17 @@ function mapOps(){
   for(const b of h.sand)ops.push({k:'poly',pts:poly(b),c:'#ead79f'});
   for(const t of h.trees)if(!t.dark)ops.push({k:'circle',x:R(t.x),y:R(t.y),r:R(t.r),c:'#2a6b2e'});
   ops.push({k:'circle',x:R(h.tee.x),y:R(h.tee.y),r:14,c:'#9ee07f'},{k:'circle',x:R(h.cup.x),y:R(h.cup.y),r:6,c:'#111'});
-  // no-go rings round the tee and green
-  ops.push({k:'ring',x:R(h.tee.x),y:R(h.tee.y),r:R(36*h.k+30),c:'#ff6b5f'});
+  // No-go zones (dashed red): no part of a hazard may cross them. Tee: the shapeErr circle. Green: its outline pushed
+  // out by the bunker/tree margin (ponds and streams need a bit more); island green: the water ring.
+  ops.push({k:'ring',x:R(h.tee.x),y:R(h.tee.y),r:R(36*h.k+8),c:'#ff6b5f'});
+  if(h.island)ops.push({k:'ring',x:R(h.gc.x),y:R(h.gc.y),r:R(h.island+4),c:'#ff6b5f'});
+  else ops.push({k:'dpoly',pts:h.green.pts.filter((q,i)=>i%2===0).map(q=>{const d=Math.hypot(q.x-h.green.x,q.y-h.green.y)||1,m=10;return[R(q.x+(q.x-h.green.x)/d*m),R(q.y+(q.y-h.green.y)/d*m)]}),c:'#ff6b5f'});
   if(build.stage==='place'){
-    for(const pl of build.place.values()){const sh=pl.shape;if(!sh)continue;
-      if(sh.b)ops.push({k:'poly',pts:poly(sh.b),c:sh.type==='pond'?'#2f8fd2':'#ead79f'});
-      else if(sh.st)ops.push({k:'line',pts:line(sh.st.pts),w:R(sh.st.w),c:'#2f8fd2'});
-      else ops.push({k:'circle',x:R(sh.x),y:R(sh.y),r:R(sh.r),c:'#2f7d34'})}
+    // each placed hazard outlined in its placer's colour (o), like on the big screen
+    for(const [pid,pl] of build.place){const sh=pl.shape;if(!sh)continue;const o=(owner(pid)||{}).color||'';
+      if(sh.b)ops.push({k:'poly',pts:poly(sh.b),c:sh.type==='pond'?'#2f8fd2':'#ead79f',o});
+      else if(sh.st)ops.push({k:'line',pts:line(sh.st.pts),w:R(sh.st.w),c:'#2f8fd2',o});
+      else ops.push({k:'circle',x:R(sh.x),y:R(sh.y),r:R(sh.r),c:'#1e5523',o})}
     for(const [id,pl] of build.place){const p=owner(id);if(p&&pl.x!=null)ops.push({k:'mark',x:R(pl.x),y:R(pl.y),c:p.color,sym:HAZ[pl.type].sym,id})}
   }
   const bb=holeBox(h);return{x:R(bb.x),y:R(bb.y),w:R(bb.w),h:R(bb.h),ops};   // phone map frames just the hole (bigger to tap)

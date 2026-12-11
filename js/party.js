@@ -356,9 +356,10 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
     let mine=null;
     for(const o of M.ops||[]){
       if(o.k==='fill'){mg.fillStyle=o.c;mg.fillRect(X,Y,M.w,M.h)}
-      else if(o.k==='line'){path(o.pts||[]);mg.strokeStyle=o.c;mg.lineWidth=+o.w;mg.stroke()}
-      else if(o.k==='poly'){path(o.pts||[]);mg.closePath();mg.fillStyle=o.c;mg.fill()}
-      else if(o.k==='circle'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.fillStyle=o.c;mg.fill()}
+      else if(o.k==='line'){path(o.pts||[]);if(o.o){mg.strokeStyle=o.o;mg.lineWidth=+o.w+3/s*2;mg.stroke()}mg.strokeStyle=o.c;mg.lineWidth=+o.w;mg.stroke()}
+      else if(o.k==='poly'){path(o.pts||[]);mg.closePath();mg.fillStyle=o.c;mg.fill();if(o.o){mg.strokeStyle=o.o;mg.lineWidth=2.5/s;mg.stroke()}}
+      else if(o.k==='circle'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.fillStyle=o.c;mg.fill();if(o.o){mg.strokeStyle=o.o;mg.lineWidth=2.5/s;mg.stroke()}}
+      else if(o.k==='dpoly'){path(o.pts||[]);mg.closePath();mg.setLineDash([10,10]);mg.strokeStyle=o.c;mg.lineWidth=4;mg.stroke();mg.setLineDash([])}
       else if(o.k==='ring'){mg.beginPath();mg.arc(+o.x,+o.y,+o.r,0,7);mg.setLineDash([10,10]);mg.strokeStyle=o.c;mg.lineWidth=4;mg.stroke();mg.setLineDash([])}
       else if(o.k==='mark'){if(o.id===me()){mine=o;continue}mark(o.x,o.y,o.c,o.sym,8/s)}
     }
