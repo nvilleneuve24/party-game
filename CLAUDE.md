@@ -80,6 +80,14 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 4. **Private beta:** real name/branding, game nights, fix reconnects/late joiners/phones sleeping.
 5. **Ship:** pricing model, package host as desktop app, scale realtime as needed.
 
+**Golf status (2026-12-15):** Nolan played a weekend session with a friend on a second TV browser. No issues, fun. Golf is considered done for now; next up is Tanks.
+
+## Game idea list (Nolan, 2026-12-15, not yet designed)
+- **Cribbage**: phone holds your private hand, big screen shows the board and pegging.
+- **Chess**
+- **Checkers**
+- **Drawing "blend in" game**: players take turns adding to one drawing of a secret object. One player doesn't know the object and has to blend in without giving themselves away. Then everyone votes on who it was. Same mechanic as an existing published party game, so keep our own name, art and rules wording.
+
 ## Architecture rules
 
 - Phones stay generic: the host tells each phone which control layout to show (swipe pad, slingshot, buttons, text). New games should reuse layouts, not require phone-side game logic.
