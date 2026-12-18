@@ -22,7 +22,10 @@ let phase='lobby',turn=null,joinSeq=0;
 const players=new Map();
 
 // What the game module is allowed to see and call.
-const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,sfx:n=>{if(mode==='host')Sfx.play(n)},
+const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,
+  // the big screen's play area shape (width ÷ height, between the top bar and the bottom banner) — games can size their world to it
+  aspect:()=>{const hud=$('#hud'),bn=$('#banner');return innerWidth/Math.max(1,innerHeight-((hud&&hud.offsetHeight)||60)-((bn&&bn.offsetHeight)||92))},
+  sfx:n=>{if(mode==='host')Sfx.play(n)},
   get mode(){return mode},get turn(){return turn},
   get phase(){return phase},set phase(v){phase=v}};
 // The games in the collection, in the order the lobby's Game picker lists them. The big screen remembers the last one.

@@ -22,9 +22,12 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 // World (canvas units, y grows downward). The world grows with the number of players (K) so up to 8 tanks have room;
 // tanks stay the same size, and gravity and shot speed grow with it so a full-power shot still crosses the map
-// in the same time. At K = 1: 1280×640, and a 100% shot at 45° on flat ground travels ~1300 units in ~3 s.
+// in the same time. At K = 1: 640 tall, and a 100% shot at 45° on flat ground travels ~1300 units in ~3 s.
+// The width matches the big screen's shape (at least 2× the height, at most 2.6×), set at the start of each round,
+// so the whole screen is playable with no painted-on strips at the sides.
 let K=1,W=1280,H=640,G=250,VMAX=570,BED=H-6;
-function setSize(k){K=k;W=Math.round(1280*k);H=Math.round(640*k);G=250*k;VMAX=570*k;BED=H-6}
+function setSize(k){K=k;H=Math.round(640*k);const asp=clamp(S.aspect?+S.aspect()||2:2,2,2.6);W=Math.round((H+10)*asp);   // +10: the view shows 10 units of sky above the world
+  G=250*k;VMAX=570*k*Math.sqrt(W/(1280*k));BED=H-6}
 const sizeFor=n=>n<=4?1:n<=6?1.2:1.4;
 const HIT_R=17;        // a shell this close to a tank's middle hits it
 const DRIVE_SPEED=45;  // units per second while a Drive button is held (× K)
@@ -301,7 +304,7 @@ function stepShell(s,h){
   if(s.mode==='roll'){
     // Roller on the ground: speeds up downhill, slows uphill, blows up when it stops or hits a tank.
     s.rollT+=h;const sl=(gAt(s.x+2)-gAt(s.x-2))/4;s.vx+=sl*G*1.3*h;s.vx*=1-.7*h;s.x+=s.vx*h;s.y=gAt(s.x);
-    if(s.x<0||s.x>W)return{hit:'out'};
+    if(s.x<-W*.5||s.x>W*1.5)return{hit:'out'};
     if(map.water&&s.y>seaY())return{hit:'water',x:s.x,y:seaY()};
     for(const [id,p] of players){const t=tk(p);if(!t.alive||(id===s.id&&s.age<.6))continue;const c=centre(t);
       if(Math.hypot(c.x-s.x,c.y-(s.y-4))<HIT_R+3)return{hit:'tank',x:s.x,y:s.y-4}}
@@ -310,9 +313,9 @@ function stepShell(s,h){
   }
   if(s.w!=='ghost')s.vx+=wind*5*K*h;
   s.vy+=G*h;s.x+=s.vx*h;s.y+=s.vy*h;
-  if(s.x<-60*K||s.x>W+60*K||s.y>H+20)return{hit:'out'};
+  if(s.x<-W*.5||s.x>W*1.5||s.y>H+20)return{hit:'out'};
   if(map.water&&s.y>=seaY()&&(s.x<0||s.x>W||gAt(s.x)>seaY()))return{hit:'water',x:s.x,y:seaY()};
-  if(s.x>=0&&s.x<=W&&s.y>=gAt(s.x))return{hit:'ground',x:s.x,y:gAt(s.x)};
+  if(s.y>=gAt(s.x))return{hit:'ground',x:s.x,y:gAt(s.x)};   // past the edges the ground carries on at the edge height
   for(const [id,p] of players){const t=tk(p);if(!t.alive||(id===s.id&&s.age<.35))continue;const c=centre(t);
     if(Math.hypot(c.x-s.x,c.y-s.y)<HIT_R)return{hit:'tank',x:s.x,y:s.y}}
   for(const c of crates)if(Math.hypot(c.x-s.x,c.y-10-s.y)<16)return{hit:'crate',x:s.x,y:s.y};
