@@ -42,10 +42,12 @@ const tunables=[
   {key:'speed',label:'Shot speed',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'blast',label:'Blast size',min:20,max:70,step:5,def:40,fmt:v=>`${v}`},
   {key:'dmg',label:'Damage',min:.5,max:2,step:.1,def:1,fmt:v=>`${Math.round(v*100)}%`},
+  {key:'meteors',label:'Meteors',desc:'Late in a long round, meteors rain down, more every volley.',min:0,max:1,step:1,def:1,menu:false,fmt:v=>v?'on':'off',su:{type:'choice',opts:[[1,'On'],[0,'Off']]}},
+  {key:'metStart',label:'Meteors start after',desc:'Volleys in a round before the first meteor.',min:5,max:30,step:1,def:15,fmt:v=>`${v} volleys`},
   {key:'ghost',label:'Ghost bomb damage',desc:'Knocked-out players drop these every other volley.',min:0,max:30,step:2,def:12,fmt:v=>v?`${v}`:'off'},
   {key:'crates',label:'Crate every',desc:'Volleys between supply crates.',min:0,max:6,step:1,def:3,fmt:v=>v?`${v} volleys`:'off'},
 ];
-const SETUP=['map','teams','rounds','time','wind','fuel'];
+const SETUP=['map','teams','rounds','time','wind','fuel','meteors'];
 const T={};for(const t of tunables)T[t.key]=t.def;
 const players=S.players;
 
@@ -62,6 +64,9 @@ const WEAPONS=[
 ];
 const WP=Object.fromEntries(WEAPONS.map(w=>[w.k,w]));
 const GHOST_W={k:'ghost',dmg:0,r:40};   // damage comes from the tunable
+// Meteors: from volley metStart+1 of a round, 1 meteor, then one more each volley (up to METEOR_MAX). Landing spots are
+// picked when aiming starts and marked on the ground, so you can drive away; they strike after the tank shells.
+const METEOR={k:'meteor',dmg:40,r:50},METEOR_MAX=8;
 const TAUNTS=['Missed me!','Oops…','Nice shot!','Bye bye!','Ha ha!','Not again!'];
 const TEAMS=[{name:'Red team',color:'#ff5a4e'},{name:'Blue team',color:'#4ea5ff'}];
 const bs=()=>T.blast/40;   // blast-size multiplier
@@ -70,7 +75,7 @@ const bs=()=>T.blast/40;   // blast-size multiplier
 let state='lobby',roundNo=1,volley=0,aimLeft=0,lastSec=-1,wind=0,stateT=0,readyHold=0;
 let ground=null,art=null,artDirty=true,bg=null,map=null;
 let shells=[],crates=[],fx=[],nums=[],shake=0,result=null,clock=0,lobbySig='',teamWins=[0,0];
-let acc=0,timeScale=1,slow=null,zoom=0;
+let acc=0,timeScale=1,slow=null,zoom=0,meteorsNext=[],pops=[];
 let ctx=null;
 
 /* ---------- maps ----------
@@ -216,7 +221,8 @@ function startRound(){
   placeAll();
   for(const p of players.values()){const t=tk(p);Object.assign(t,{hp:100,alive:true,inRound:true,falling:true,vy:0,fallFrom:-9999,y:-60-Math.random()*120,
     ready:false,drive:0,wpn:'shell',ammo:fullAmmo(),shieldCd:0,shielded:false,gArm:false,gCd:0,gx:clamp(t.x/W,0,1),taunt:null})}
-  stateT=2.2;S.phase='busy';S.toast(`Round ${roundNo}`,(T.rounds>1?`of ${T.rounds} · `:'')+map.name);S.sfx('turn');S.banner();S.push();
+  meteorsNext=[];pops=[];
+  stateT=2.2;S.phase='busy';pop(`ROUND ${roundNo}`,(T.rounds>1?`of ${T.rounds} · `:'')+map.name,'#fff',1.9);S.sfx('turn');S.banner();S.push();
 }
 function startAim(){
   volley++;state='aim';aimLeft=T.time;lastSec=-1;readyHold=0;
@@ -225,6 +231,9 @@ function startAim(){
   for(const p of players.values()){const t=tk(p);t.ready=false;t.drive=0;t.fuel=T.fuel*K;t.shielded=false;t.gArm=false;
     if(t.shieldCd>0)t.shieldCd--;if(t.gCd>0)t.gCd--;if(!canUse(t,t.wpn))t.wpn='shell'}
   if(T.crates&&volley>=2&&(volley-2)%T.crates===0&&crates.length<2)dropCrate();
+  meteorsNext=[];const nm=T.meteors?Math.min(METEOR_MAX,volley-T.metStart):0;
+  for(let i=0;i<nm;i++)meteorsNext.push({x:rnd(30,W-30)});
+  if(nm===1){pop('METEORS!','More every volley. Watch for the red marks','#ff7a2a',1.8);S.sfx('whoosh')}
   S.allTurn();
 }
 function fire(){
@@ -242,6 +251,12 @@ function fire(){
   // Ghost bombs drop after the tank shots.
   for(const [id,p] of ghosts()){const t=tk(p);if(!t.gArm||t.gCd>0||!T.ghost)continue;t.gArm=false;t.gCd=2;
     shells.push({id,w:'ghost',color:p.color,x:clamp(t.gx,0,1)*W,y:ghostY()+16,vx:0,vy:0,delay:i*.18+.3,age:0,n:0,trail:[],live:true,mode:'fly'});i++}
+  // Meteors: start high, slanting a little, aimed so they come down on their marks.
+  meteorsNext.forEach((m,j)=>{const vx=rnd(-90,90)*K,vy0=120*K,y0=-120*K,yg=gAt(m.x)-8;
+    const tt=(-vy0+Math.sqrt(vy0*vy0+2*G*(yg-y0)))/G;
+    shells.push({id:'meteor',w:'meteor',color:'#ff7a2a',x:m.x-vx*tt,y:y0,vx,vy:vy0,delay:i*.18+.5+j*.3,age:0,n:0,trail:[],live:true,mode:'fly'})});
+  meteorsNext=[];
+  if(shells.length)pop('FIRE!','','#ffd23f',.9);
   if(!shells.length)stateT=.5;
   S.banner();S.push();
 }
@@ -277,6 +292,9 @@ function matchOver(){
   return w.length>1&&w[0]>w[1]+(T.rounds-roundNo);
 }
 
+/* ---------- big pop-up text (ROUND 1, FIRE!, METEORS!) ---------- */
+function pop(txt,sub,color,dur){pops=pops.filter(p=>p.txt!==txt);pops.push({txt,sub:sub||'',color:color||'#fff',t:0,dur:dur||1.2})}
+
 /* ---------- supply crates ---------- */
 function dropCrate(){
   const tanks=[...players.values()].filter(p=>p.tk.alive);
@@ -311,7 +329,7 @@ function stepShell(s,h){
     if(Math.abs(s.vx)<6&&s.rollT>.4||s.rollT>3.5)return{hit:'ground',x:s.x,y:s.y};
     return null;
   }
-  if(s.w!=='ghost')s.vx+=wind*5*K*h;
+  if(s.w!=='ghost'&&s.w!=='meteor')s.vx+=wind*5*K*h;
   s.vy+=G*h;s.x+=s.vx*h;s.y+=s.vy*h;
   if(s.x<-W*.5||s.x>W*1.5||s.y>H+20)return{hit:'out'};
   if(map.water&&s.y>=seaY()&&(s.x<0||s.x>W||gAt(s.x)>seaY()))return{hit:'water',x:s.x,y:seaY()};
@@ -321,7 +339,7 @@ function stepShell(s,h){
   for(const c of crates)if(Math.hypot(c.x-s.x,c.y-10-s.y)<16)return{hit:'crate',x:s.x,y:s.y};
   return null;
 }
-const wOf=s=>s.w==='ghost'?{...GHOST_W,dmg:T.ghost}:WP[s.w];
+const wOf=s=>s.w==='ghost'?{...GHOST_W,dmg:T.ghost}:s.w==='meteor'?METEOR:WP[s.w];
 function impact(s,r){
   if(r.hit==='out'){s.live=false;return}
   if(r.hit==='water'){s.live=false;fx.push({k:'splash',x:r.x,y:r.y,t:0});S.sfx('splash');
@@ -416,7 +434,7 @@ function update(dtReal){
     stateT+=dt;acc+=dt;let guard=0;
     while(acc>=FIX&&guard++<200){acc-=FIX;
       for(const s of shells){if(!s.live)continue;
-        if(s.delay>0){s.delay-=FIX;if(s.delay<=0)S.sfx(s.w==='ghost'?'whoosh':'fire');continue}
+        if(s.delay>0){s.delay-=FIX;if(s.delay<=0)S.sfx(s.w==='ghost'||s.w==='meteor'?'whoosh':'fire');continue}
         const r=stepShell(s,FIX);if(r){impact(s,r);if(slow&&slow.s===s){slow.done=true;slow.hold=1.3;timeScale=.35}}}
     }
     for(const s of shells)if(s.live&&s.delay<=0){s.trail.push([s.x,s.y]);if(s.trail.length>40)s.trail.shift()}
@@ -434,6 +452,7 @@ function update(dtReal){
   for(const f of fx){f.t+=dt;if(f.k==='dirt'||f.k==='smoke'){if(f.k==='dirt')f.vy+=G*1.2*dt;f.x+=f.vx*dt;f.y+=f.vy*dt}}
   fx=fx.filter(f=>f.k==='boom'?f.t<.9:f.k==='splash'||f.k==='puff'?f.t<1:f.k==='shieldUp'?f.t<.8:f.t<f.life);
   for(const m of nums)m.t+=dt;nums=nums.filter(m=>m.t<1.6);
+  for(const p of pops)p.t+=dtReal;pops=pops.filter(p=>p.t<p.dur);
   shake=Math.max(0,shake-dt*30);
 }
 
@@ -458,6 +477,11 @@ function render(c){
   ctx.fillStyle=map.dirt[1];ctx.fillRect(-3000,ground[0],3000,H*2);ctx.fillRect(W,ground[W],3000,H*2);ctx.fillStyle=map.dirt[2];ctx.fillRect(-3000,H,W+6000,3000);
   ctx.drawImage(art,0,0);
   drawWind();
+  if(state==='aim')for(const m of meteorsNext){const y=gAt(m.x),a=.5+.4*Math.sin(clock*8);ctx.globalAlpha=a;ctx.strokeStyle='#ff4a2a';ctx.lineWidth=3;
+    ctx.beginPath();ctx.ellipse(m.x,y,METEOR.r*bs(),8,0,0,7);ctx.stroke();
+    ctx.globalAlpha=.85;ctx.setLineDash([12,9]);ctx.lineDashOffset=-clock*40;ctx.beginPath();ctx.moveTo(m.x,-20);ctx.lineTo(m.x,y-14);
+    ctx.lineWidth=6;ctx.strokeStyle='rgba(255,255,255,.8)';ctx.stroke();ctx.lineWidth=3;ctx.strokeStyle='#e8180c';ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=a;ctx.strokeStyle='#ff4a2a';
+    ctx.fillStyle='rgba(255,74,42,.18)';ctx.beginPath();ctx.ellipse(m.x,y,METEOR.r*bs(),8,0,0,7);ctx.fill();ctx.beginPath();ctx.moveTo(m.x-9,y-9);ctx.lineTo(m.x+9,y+9);ctx.moveTo(m.x+9,y-9);ctx.lineTo(m.x-9,y+9);ctx.stroke();ctx.globalAlpha=1}
   for(const c of crates)drawCrate(c);
   for(const [id,p] of players)drawTank(id,p);
   for(const s of shells)drawShell(s);
@@ -472,6 +496,11 @@ function render(c){
   if(state==='aim'&&aimLeft<=5&&aimLeft>0){ctx.font=`400 ${90*K}px Bungee,sans-serif`;ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(String(Math.ceil(aimLeft)),W/2,190*K)}
   if(slow&&!slow.done){ctx.globalAlpha=Math.min(1,zoom*1.5);ctx.font=`400 ${46*K}px Bungee,sans-serif`;ctx.textAlign='center';ctx.lineWidth=8;ctx.strokeStyle='rgba(0,0,0,.6)';
     ctx.strokeText('FINAL BLOW',W/2,150*K);ctx.fillStyle='#ffd23f';ctx.fillText('FINAL BLOW',W/2,150*K);ctx.globalAlpha=1}
+  for(const p of pops){const k=p.t/p.dur,inn=Math.min(1,p.t/.14),sc=(inn<1?.4+.75*inn:1.15-Math.min(.15,(p.t-.14)*.6)),a=Math.min(1,(p.dur-p.t)/.25);
+    ctx.save();ctx.globalAlpha=a;ctx.translate(W/2,H*.4);ctx.scale(sc,sc);ctx.textAlign='center';ctx.font=`400 ${110*K}px Bungee,sans-serif`;
+    ctx.lineWidth=12*K;ctx.strokeStyle='rgba(0,0,0,.55)';ctx.lineJoin='round';ctx.strokeText(p.txt,0,0);ctx.fillStyle=p.color;ctx.fillText(p.txt,0,0);
+    if(p.sub){ctx.font=`800 ${30*K}px Barlow,sans-serif`;ctx.lineWidth=6*K;ctx.strokeText(p.sub,0,48*K);ctx.fillStyle='#fff';ctx.fillText(p.sub,0,48*K)}
+    ctx.restore()}
   if(state==='over'&&result){ctx.font=`400 ${54*K}px Bungee,sans-serif`;ctx.textAlign='center';ctx.lineWidth=8;ctx.strokeStyle='rgba(0,0,0,.6)';
     const txt=result.winner?`${result.winner} wins!`:'No winner';ctx.strokeText(txt,W/2,150*K);ctx.fillStyle=result.color;ctx.fillText(txt,W/2,150*K)}
 }
@@ -552,11 +581,13 @@ function drawTaunt(p){
 function drawShell(s){
   if(!s.live&&!s.trail.length)return;
   if(s.trail.length>1){ctx.strokeStyle=s.color;ctx.lineCap='round';
-    for(let i=1;i<s.trail.length;i++){ctx.globalAlpha=i/s.trail.length*.7;ctx.lineWidth=s.w==='big'?5:3;ctx.beginPath();ctx.moveTo(...s.trail[i-1]);ctx.lineTo(...s.trail[i]);ctx.stroke()}ctx.globalAlpha=1}
+    for(let i=1;i<s.trail.length;i++){ctx.globalAlpha=i/s.trail.length*.7;ctx.lineWidth=s.w==='meteor'?10*i/s.trail.length+2:s.w==='big'?5:3;ctx.beginPath();ctx.moveTo(...s.trail[i-1]);ctx.lineTo(...s.trail[i]);ctx.stroke()}ctx.globalAlpha=1}
   if(!s.live){s.trail.shift();return}
   if(s.delay>0)return;
   if(s.y<-20){   // above the top of the screen: a marker at the top edge
     ctx.fillStyle=s.color;ctx.beginPath();ctx.moveTo(s.x,-14);ctx.lineTo(s.x-8,0);ctx.lineTo(s.x+8,0);ctx.closePath();ctx.fill();return}
+  if(s.w==='meteor'){ctx.beginPath();ctx.arc(s.x,s.y,22,0,7);ctx.fillStyle='rgba(255,120,40,.28)';ctx.fill();
+    ctx.beginPath();ctx.arc(s.x,s.y,10,0,7);ctx.fillStyle='#5a3a2a';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#ffb347';ctx.stroke();return}
   const r=s.w==='big'?7.5:s.w==='triple'?3.5:s.w==='ghost'?6:4.5;
   ctx.beginPath();ctx.arc(s.x,s.y,r*2,0,7);ctx.fillStyle='rgba(255,220,150,.25)';ctx.fill();
   ctx.beginPath();ctx.arc(s.x,s.y,r,0,7);ctx.fillStyle=s.w==='dirt'?'#8a5a32':s.w==='ghost'?'#222':s.w==='roller'?'#c9c9c9':'#fff';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=s.color;ctx.stroke();
@@ -600,7 +631,7 @@ function bannerAll(){
   const n=[...players.values()].filter(p=>p.tk.alive&&!p.away),r=n.filter(p=>p.tk.ready).length;
   const windTile={l:'Wind',v:wind?`${Math.abs(wind)}`:'Calm',arrow:wind?(wind>0?0:Math.PI):null};
   const left=teamsOn()?{l:'Tanks left',v:TEAMS.map((tm,i)=>n.filter(p=>p.tk.team===i).length).join(' v ')}:{l:'Tanks left',v:`${aliveIds().length}`};
-  if(state==='aim')return{title:`Aim! ${secs()}s`,color:'#fff',sub:`${r} of ${n.length} ready · drag back on your phone, then Ready`,stats:[windTile,left],meter:aimLeft/T.time};
+  if(state==='aim')return{title:`Aim! ${secs()}s`,color:'#fff',sub:`${r} of ${n.length} ready${meteorsNext.length?` · ☄ ${meteorsNext.length} meteor${meteorsNext.length>1?'s':''} incoming!`:' · drag back on your phone, then Ready'}`,stats:[windTile,left],meter:aimLeft/T.time};
   if(state==='fly'||state==='settle')return{title:slow&&!slow.done?'Final blow…':'Fire!',color:'#ffd23f',sub:'Shells in the air…',stats:[windTile,left],meter:0};
   if(state==='intro')return{title:`Round ${roundNo}`,color:'#fff',sub:`${map.name} · tanks rolling in…${map.water?' Don’t sink!':''}`,stats:null,meter:0};
   if(state==='over'&&result)return{title:result.winner?`${result.winner} wins the round`:'No winner',color:result.color,sub:'',stats:null,meter:0};
@@ -651,7 +682,7 @@ function phoneView(id){
   const [lo,hi]=aimRange(t);
   const wp=WEAPONS.map(w=>[w.k,w.name,w.k==='shield'?(t.shieldCd?-2:-1):w.ammo?(t.ammo[w.k]||0):-1]);   // −1 = unlimited, −2 = recharging
   const sl={ang:t.ang,pow:t.pow,lo,hi,seq:t.seq,turn:volley,fuel:T.fuel?t.fuel/(T.fuel*K):0,drive:T.fuel>0,ready:t.ready,wind,w:t.wpn,wp};
-  if(state==='aim')return{t:t.ready?'Ready!':'Aim!',s:`${team}${secs()}s left · ${t.hp} health${windTxt}`,a:true,sl};
+  if(state==='aim')return{t:t.ready?'Ready!':'Aim!',s:`${team}${secs()}s left · ${t.hp} health${windTxt}${meteorsNext.length?` · ☄ ${meteorsNext.length} meteor${meteorsNext.length>1?'s':''}!`:''}`,a:true,sl};
   if(state==='intro')return{t:`Round ${roundNo}`,s:`${team}${map.name} · get ready to aim.`,sl};
   return{t:t.shielded?'Shield up!':'Fire!',s:`${team}Watch the big screen · ${t.hp} health`,sl};
 }
@@ -665,7 +696,7 @@ function newRound(){
   roundNo++;startRound();return true;
 }
 function resetRound(){if(S.phase==='lobby'){regenerate();return false}for(const p of players.values())p.tk.inRound=false;startRound();return true}
-function regenerate(){state='lobby';newMap();shells=[];crates=[];fx=[];nums=[];wind=0;slow=null;timeScale=1;zoom=0;
+function regenerate(){state='lobby';meteorsNext=[];pops=[];newMap();shells=[];crates=[];fx=[];nums=[];wind=0;slow=null;timeScale=1;zoom=0;
   for(const p of players.values())if(p.tk)p.tk.team=-1;if(teamsOn())assignTeams();placeAll()}
 function toLobby(){regenerate()}
 
@@ -683,6 +714,6 @@ return{
     return{text:tm+(!t.inRound?'next round':t.alive?`${t.hp}♥${state==='aim'&&t.ready?' ✓':''}`:'👻 ghost')+w,done:t.inRound&&!t.alive}},
   banner:bannerAll,bannerAll,scores,phoneView,
   _debug:{get state(){return state},get shells(){return shells},get ground(){return ground},gAt,fire,get wind(){return wind},set wind(v){wind=v},T,
-    get map(){return map},MAPS,get crates(){return crates},get K(){return K},get slow(){return slow},dropCrate,predictFinal,teamWins:()=>teamWins}
+    get map(){return map},MAPS,get crates(){return crates},get K(){return K},get slow(){return slow},get meteorsNext(){return meteorsNext},dropCrate,predictFinal,teamWins:()=>teamWins}
 };
 };
