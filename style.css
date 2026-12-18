@@ -241,3 +241,21 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .sling .ready{width:100%;min-height:56px;font-size:20px}
 .sling .ready.on{color:#8fe36b;box-shadow:inset 0 0 0 2px #8fe36b}
 #lpad .sling{gap:6px}#lpad .nud button{min-height:36px}#lpad .drive button{min-height:38px;padding:0 8px;font-size:14px}#lpad .sling .ready{min-height:44px;font-size:16px}
+/* tanks: weapon row, ghost mini-map, taunts */
+.wpns{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none;padding-bottom:2px}
+.wpns::-webkit-scrollbar{display:none}
+.wpns button{flex:none;min-height:44px;padding:4px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05;font-size:14px}
+.wpns button small{font-size:11px;font-weight:800;color:var(--dim)}
+.wpns button.on{box-shadow:inset 0 0 0 2px #ffd23f;color:#ffd23f}
+.wpns button.on small{color:#ffd23f}
+.gpad{position:relative;flex:1;min-height:170px;border-radius:22px;overflow:hidden;touch-action:none;background:linear-gradient(#141a2e,#2a2550);box-shadow:inset 0 0 0 3px rgba(255,255,255,.12)}
+.gpad canvas{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;z-index:1}
+.gpad .hint{z-index:2;position:absolute;left:0;right:0;top:10px;text-align:center;font-weight:800;color:rgba(255,255,255,.85);pointer-events:none}
+.gpad.off::before{content:'';position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(12,14,11,.55);z-index:2}
+.sling .gdrop{width:100%;min-height:56px;font-size:20px}
+.taunts{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none}
+.taunts::-webkit-scrollbar{display:none}
+.taunts button{flex:none;min-height:36px;padding:0 12px;font-size:14px}
+.taunts button.sent{box-shadow:inset 0 0 0 2px #8fe36b}
+.sling .feed:empty{display:none}
+#lpad .wpns button{min-height:36px;font-size:12px;padding:2px 7px}#lpad .taunts{display:none}#lpad .gpad{min-height:120px}

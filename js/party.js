@@ -28,6 +28,7 @@ const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,sfx:n=>{if(mode
 // The games in the collection, in the order the lobby's Game picker lists them. The big screen remembers the last one.
 const GAMES=[['golf','Golf'],['tanks','Tanks']].filter(g=>Games[g[0]]);
 const mods={};let GAME='',game=null,W=null;
+window._party={get game(){return game},players};   // for the browser tests (and poking around in the console)
 
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
@@ -529,43 +530,76 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
    (the meter stays in the middle of the pad; the band shows the pull from there),
    and the further you pull, the more power (a pull of PULL × the pad's short side = 100%). Letting go locks the shot in
    and marks you Ready; drag again to change it before the volley fires. ◀ ▶ / − + nudge the angle and power by 1.
-   Drive buttons move the tank while held (only if the game sends sl.drive).
-   The phone owns the aim and sends it as live state: ctl {a angle° (0 = right, 90 = straight up), p power 0–1,
-   d drive −1/0/1, ok = the volley number you're ready for, s = which aim reset (seq) from the host it builds on}. */
+   Weapon row (sl.wp: [key, name, uses left; −1 = unlimited, −2 = recharging]). Drive buttons move the tank while held
+   (only if the game sends sl.drive). Taunt buttons at the bottom.
+   GHOST mode (sl.ghost, after being knocked out): a mini-map of the battlefield (sl.mini); drag along it to move your
+   ghost, tap "Drop bomb" to arm it for this volley (sl.gcd > 0 = recharging).
+   The phone owns its state and sends it as live state: ctl {a angle° (0 = right, 90 = straight up), p power 0–1,
+   d drive −1/0/1, w weapon, ok = the volley number you're ready for, s = which aim reset (seq) from the host it builds on,
+   gx ghost position 0–1, gb = volley number the ghost bomb is armed for, tt = [taunt, counter]}. */
+const TAUNT_TXT=['Missed me!','Oops…','Nice shot!','Bye bye!','Ha ha!','Not again!'];
 function SlingPad(root,send){
   root.innerHTML=`<div class="sling">
     <div class="slRead">
       <div class="nud"><button class="alt aL" aria-label="Aim more left">◀</button><div><small>Angle</small><b class="angV">–</b></div><button class="alt aR" aria-label="Aim more right">▶</button></div>
       <div class="nud"><button class="alt pL" aria-label="Less power">−</button><div><small>Power</small><b class="powV">–</b></div><button class="alt pR" aria-label="More power">+</button></div>
     </div>
+    <div class="wpns"></div>
     <div class="spad off"><canvas></canvas><div class="hint"></div></div>
+    <div class="gpad" hidden><canvas></canvas><div class="hint"></div></div>
     <div class="drive"><button class="alt dL">◀ Drive</button><div class="fuel"><i></i><span>Fuel</span></div><button class="alt dR">Drive ▶</button></div>
     <button class="go ready">Ready</button>
-    <p class="feed"></p></div>`;
+    <button class="go gdrop" hidden>Drop bomb</button>
+    <p class="feed"></p>
+    <div class="taunts">${TAUNT_TXT.map((t,i)=>`<button class="alt" data-i="${i}">${t}</button>`).join('')}</div></div>`;
   const q=s=>root.querySelector(s),pad=q('.spad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
+  const gpad=q('.gpad'),gcv=gpad.querySelector('canvas'),gg=gcv.getContext('2d');
   const PULL=.42;
   let ang=45,pow=.6,seq=-1,volley=-1,ready=false,d=0,active=false,view={},drag=null;
+  let w='shell',gx=.5,gArm=false,tt=null,tauntK=Math.floor(Math.random()*1e6),lastTaunt=0,wpSig='';
+  const ghost=()=>!!(view.sl&&view.sl.ghost);
   // The barrel's limits (0 = right, 90 = up): 0–180 on level ground, wider on a slope (the host sends lo/hi).
   const lim=()=>{const sl=view.sl||{};return[Number.isFinite(sl.lo)?sl.lo:0,Number.isFinite(sl.hi)?sl.hi:180]};
-  const out=()=>send({ctl:{a:ang,p:+pow.toFixed(3),d,ok:ready?volley:0,s:seq}});
+  const out=()=>send({ctl:{a:ang,p:+pow.toFixed(3),d,w,ok:ready?volley:0,s:seq,gx:+gx.toFixed(3),gb:gArm?volley:0,tt}});
   const fullPx=()=>{const r=pad.getBoundingClientRect();return Math.max(60,Math.min(r.width,r.height)*PULL)};
-  const show=()=>{q('.sling').hidden=!view.sl;q('.angV').textContent=`${ang}°`;q('.powV').textContent=`${Math.round(pow*100)}%`;
-    const rb=q('.ready');rb.hidden=!active;rb.textContent=ready?'✓ Ready (tap to change)':'Ready to fire';rb.className=ready?'alt ready on':'go ready';
-    for(const b of root.querySelectorAll('.nud button'))b.disabled=!active;
-    const dv=q('.drive');dv.hidden=!(view.sl&&view.sl.drive);q('.fuel i').style.width=`${Math.round(clamp(+(view.sl&&view.sl.fuel)||0,0,1)*100)}%`;
-    for(const b of dv.querySelectorAll('button'))b.disabled=!active||!(view.sl&&view.sl.fuel>0);
-    pad.classList.toggle('off',!active);draw()};
+  const wpOf=k=>(view.sl&&view.sl.wp||[]).find(x=>x[0]===k);
+  const usable=k=>{const x=wpOf(k);return!!x&&(x[2]===-1||x[2]>0)};
+  const show=()=>{const sl=view.sl,gh=ghost();q('.sling').hidden=!sl;
+    q('.angV').textContent=`${ang}°`;q('.powV').textContent=`${Math.round(pow*100)}%`;
+    q('.slRead').hidden=gh;pad.hidden=gh;gpad.hidden=!gh;q('.wpns').hidden=gh||!(sl&&sl.wp);
+    const rb=q('.ready');rb.hidden=!active||gh;rb.textContent=ready?'✓ Ready (tap to change)':w==='shield'?'Ready (shield up)':'Ready to fire';rb.className=ready?'alt ready on':'go ready';
+    for(const b of root.querySelectorAll('.nud button'))b.disabled=!active||w==='shield';
+    const dv=q('.drive');dv.hidden=gh||!(sl&&sl.drive);q('.fuel i').style.width=`${Math.round(clamp(+(sl&&sl.fuel)||0,0,1)*100)}%`;
+    for(const b of dv.querySelectorAll('button'))b.disabled=!active||!(sl&&sl.fuel>0);
+    // weapons
+    const box=q('.wpns'),list=sl&&sl.wp||[],sig=list.map(x=>x[0]).join();
+    if(sig!==wpSig){wpSig=sig;box.innerHTML='';for(const [k,name] of list){const b=document.createElement('button');b.className='alt';b.dataset.k=k;
+      b.innerHTML=`<span>${name}</span><small></small>`;b.onclick=()=>{if(!active||!usable(k))return;w=k;ready=false;out();
+        q('.feed').textContent=k==='shield'?'Shield: blocks all damage this volley, but you don’t fire. Not two volleys in a row.':'';show()};box.appendChild(b)}}
+    for(const b of box.querySelectorAll('button')){const x=wpOf(b.dataset.k);if(!x)continue;const n=x[2];
+      b.querySelector('small').textContent=n===-1?(x[0]==='shield'?'ready':'∞'):n===-2?'next turn':`×${n}`;
+      b.disabled=!active||!(n===-1||n>0);b.classList.toggle('on',w===x[0])}
+    // ghost bomb button
+    const gb=q('.gdrop'),cd=sl&&sl.gcd>0,off=sl&&sl.gon===false;gb.hidden=!gh;
+    gb.disabled=!active||cd||off;gb.textContent=off?'Ghost bombs are off':cd?'Bomb recharging… next volley':gArm?'✓ Bomb armed (tap to cancel)':'Drop bomb here';
+    gb.className=gArm&&!cd?'alt gdrop ready on':'go gdrop';
+    pad.classList.toggle('off',!active||w==='shield');gpad.classList.toggle('off',!active);
+    for(const b of root.querySelectorAll('.taunts button'))b.disabled=!sl;
+    if(gh)drawGhost();else draw()};
   // Arrow in the shot direction, coloured by power.
-  function arrow(x,y,a,len,col,w){const ex=x+Math.cos(a)*len,ey=y-Math.sin(a)*len;
-    g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(x,y);g.lineTo(ex,ey);g.stroke();
-    const h=Math.max(10,w*2.2);g.beginPath();g.moveTo(ex+Math.cos(a)*h*.4,ey-Math.sin(a)*h*.4);g.lineTo(ex-Math.cos(a-.5)*h,ey+Math.sin(a-.5)*h);g.lineTo(ex-Math.cos(a+.5)*h,ey+Math.sin(a+.5)*h);g.closePath();g.fillStyle=col;g.fill()}
+  function arrow(x,y,a,len,col,lw){const ex=x+Math.cos(a)*len,ey=y-Math.sin(a)*len;
+    g.strokeStyle=col;g.lineWidth=lw;g.lineCap='round';g.beginPath();g.moveTo(x,y);g.lineTo(ex,ey);g.stroke();
+    const h=Math.max(10,lw*2.2);g.beginPath();g.moveTo(ex+Math.cos(a)*h*.4,ey-Math.sin(a)*h*.4);g.lineTo(ex-Math.cos(a-.5)*h,ey+Math.sin(a-.5)*h);g.lineTo(ex-Math.cos(a+.5)*h,ey+Math.sin(a+.5)*h);g.closePath();g.fillStyle=col;g.fill()}
+  const fit=(c,el)=>{const r=el.getBoundingClientRect(),dp=Math.min(2,devicePixelRatio||1);
+    if(c.width!==Math.round(r.width*dp)||c.height!==Math.round(r.height*dp)){c.width=Math.round(r.width*dp);c.height=Math.round(r.height*dp)}
+    c.getContext('2d').setTransform(dp,0,0,dp,0,0);return r};
   function draw(){
-    const r=pad.getBoundingClientRect(),dp=Math.min(2,devicePixelRatio||1);
-    if(cvs.width!==Math.round(r.width*dp)||cvs.height!==Math.round(r.height*dp)){cvs.width=Math.round(r.width*dp);cvs.height=Math.round(r.height*dp)}
-    g.setTransform(dp,0,0,dp,0,0);g.clearRect(0,0,r.width,r.height);
+    if(pad.hidden)return;const r=fit(cvs,pad);g.clearRect(0,0,r.width,r.height);
     const F=fullPx(),a=ang*Math.PI/180;
     // The meter always sits in the middle of the pad; the finger can start anywhere (only how far it moves counts).
     const o={x:r.width/2,y:r.height/2};
+    if(w==='shield'){g.beginPath();g.arc(o.x,o.y,F*.7,0,7);g.fillStyle='rgba(127,211,255,.15)';g.fill();g.lineWidth=4;g.strokeStyle='#7fd3ff';g.stroke();
+      g.font='800 16px Barlow,sans-serif';g.textAlign='center';g.fillStyle='#7fd3ff';g.fillText('Shield up: no shot this volley',o.x,o.y+5);return}
     const [lo,hi]=lim();g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=2;g.beginPath();g.arc(o.x,o.y,F,-hi*Math.PI/180,-lo*Math.PI/180);g.stroke();g.setLineDash([]);
     g.font='800 11px Barlow,sans-serif';g.fillStyle='rgba(255,255,255,.5)';g.textAlign='left';g.fillText('100%',o.x+F+4,o.y-2);
     if(drag&&drag.f){const k=Math.min(1,F/Math.max(1,drag.len)),bx=o.x+(drag.f.x-drag.o.x)*k,by=o.y+(drag.f.y-drag.o.y)*k;   // the band, from the middle
@@ -574,13 +608,24 @@ function SlingPad(root,send){
     arrow(o.x,o.y,a,Math.max(14,pow*F),powColor(pow),7);
     g.beginPath();g.arc(o.x,o.y,6,0,7);g.fillStyle='#fff';g.fill();
   }
-  // Finger moved from o to f: the shot goes from f back through o (angle kept in the upper half: 0°–180°).
+  // Ghost mini-map: the ground, the tanks still in, and your ghost with a dashed drop line.
+  function drawGhost(){
+    const r=fit(gcv,gpad),W2=r.width,H2=r.height,m=view.sl&&view.sl.mini;gg.clearRect(0,0,W2,H2);
+    const top=H2*.3,y=v=>top+(H2-top)*v/99;
+    if(m){gg.beginPath();gg.moveTo(0,H2);m.h.forEach((v,i)=>gg.lineTo(i/(m.h.length-1)*W2,y(v)));gg.lineTo(W2,H2);gg.closePath();gg.fillStyle='#5e3b20';gg.fill();
+      if(m.sea){gg.fillStyle='rgba(40,110,170,.7)';gg.fillRect(0,y(m.sea),W2,H2)}
+      for(const [x,c] of m.tk){const tx=x*W2,hi=m.h[Math.round(x*(m.h.length-1))];gg.fillStyle=c;gg.fillRect(tx-7,y(hi)-8,14,8)}}
+    const gxp=gx*W2;gg.setLineDash([5,6]);gg.strokeStyle='rgba(255,255,255,.5)';gg.lineWidth=2;gg.beginPath();gg.moveTo(gxp,top*.75);gg.lineTo(gxp,H2);gg.stroke();gg.setLineDash([]);
+    gg.fillStyle='#f4f1ff';gg.beginPath();gg.arc(gxp,top*.5,13,Math.PI,0);gg.lineTo(gxp+13,top*.5+14);gg.lineTo(gxp-13,top*.5+14);gg.closePath();gg.fill();
+    gg.fillStyle='#14161a';gg.beginPath();gg.arc(gxp-5,top*.5-2,2.5,0,7);gg.arc(gxp+5,top*.5-2,2.5,0,7);gg.fill();
+  }
+  // Finger moved from o to f: the shot goes from f back through o, kept inside the barrel's limits.
   function fromDrag(o,f){const dx=f.x-o.x,dy=f.y-o.y,len=Math.hypot(dx,dy);
     const [lo,hi]=lim();let deg=Math.atan2(dy,-dx)*180/Math.PI;   // −180…180
     if(deg<lo&&deg+360<=hi)deg+=360;
     if(deg<lo||deg>hi){const dist=a=>Math.abs(((deg-a)%360+540)%360-180);deg=dist(lo)<=dist(hi)?lo:hi}   // outside the limits: the nearer end
     ang=Math.round(deg);pow=clamp(len/fullPx(),.05,1);pow=Math.round(pow*100)/100;return len}
-  pad.addEventListener('pointerdown',e=>{if(!active)return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
+  pad.addEventListener('pointerdown',e=>{if(!active||w==='shield')return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
     drag={o:{x:e.clientX-r.left,y:e.clientY-r.top},f:null,len:0};q('.hint').textContent='';e.preventDefault();draw()});
   pad.addEventListener('pointermove',e=>{if(!drag)return;const r=pad.getBoundingClientRect();drag.f={x:e.clientX-r.left,y:e.clientY-r.top};
     drag.len=Math.hypot(drag.f.x-drag.o.x,drag.f.y-drag.o.y);if(drag.len>12){fromDrag(drag.o,drag.f);out()}show()});
@@ -588,7 +633,12 @@ function SlingPad(root,send){
     if(ok){ready=true;out();q('.feed').textContent='Locked in! Drag again to change it.';try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}}
     else q('.feed').textContent='Drag back further, then let go.';show()});
   pad.addEventListener('pointercancel',()=>{drag=null;draw()});
-  new ResizeObserver(()=>draw()).observe(pad);
+  // ghost: touch or drag along the mini-map to move
+  let gdrag=false;const gmove=e=>{const r=gpad.getBoundingClientRect();gx=clamp((e.clientX-r.left)/r.width,0,1);out();drawGhost()};
+  gpad.addEventListener('pointerdown',e=>{if(!active)return;gdrag=true;gpad.setPointerCapture(e.pointerId);e.preventDefault();gmove(e)});
+  gpad.addEventListener('pointermove',e=>{if(gdrag)gmove(e)});
+  ['pointerup','pointercancel'].forEach(ev=>gpad.addEventListener(ev,()=>{gdrag=false}));
+  new ResizeObserver(()=>{ghost()?drawGhost():draw()}).observe(root);
   // Hold a nudge button to keep going.
   const hold=(btn,f)=>{let t=null;const stop=()=>{clearTimeout(t);t=null};
     btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();f();out();show();const rep=()=>{f();out();show();t=setTimeout(rep,70)};t=setTimeout(rep,350)});
@@ -600,20 +650,27 @@ function SlingPad(root,send){
     ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>btn.addEventListener(ev,()=>{if(d===dir){d=0;out()}}))};
   drv(q('.dL'),-1);drv(q('.dR'),1);
   q('.ready').onclick=()=>{if(!active)return;ready=!ready;out();q('.feed').textContent=ready?'Ready! You can still change your shot.':'Not ready. Aim, then tap Ready.';show()};
+  q('.gdrop').onclick=()=>{if(!active)return;gArm=!gArm;out();q('.feed').textContent=gArm?'Your bomb drops when the volley fires.':'';show()};
+  for(const b of root.querySelectorAll('.taunts button'))b.onclick=()=>{const now=Date.now();if(now-lastTaunt<1600||!view.sl)return;lastTaunt=now;
+    tt=[+b.dataset.i,++tauntK];out();b.classList.add('sent');setTimeout(()=>b.classList.remove('sent'),400)};
   function update(v){
     v=v||{};view=v;const sl=v.sl;
     if(sl){
       // A new round: the host resets everyone's aim; take it.
-      if(sl.seq!==seq){seq=sl.seq;ang=clamp(Math.round(+sl.ang||45),0,180);pow=clamp(+sl.pow||.6,.05,1);ready=false;d=0;out()}
-      if(sl.turn!==volley){volley=sl.turn;ready=false;d=0;q('.feed').textContent='';out()}
+      if(sl.seq!==seq){seq=sl.seq;ang=clamp(Math.round(+sl.ang||45),0,180);pow=clamp(+sl.pow||.6,.05,1);w=sl.w||'shell';ready=false;d=0;gArm=false;
+        if(Number.isFinite(sl.gx))gx=sl.gx;out()}
+      if(sl.turn!==volley){volley=sl.turn;ready=false;d=0;gArm=false;q('.feed').textContent='';
+        if(sl.wp&&!usable(w))w='shell';if(sl.ghost&&Number.isFinite(sl.gx))gx=sl.gx;out()}
+      if(sl.wp&&!usable(w)&&w!=='shell'){w='shell';out()}
       if(!sl.fuel&&d){d=0;out()}
-      {const [lo,hi]=lim(),c=clamp(ang,lo,hi);if(c!==ang&&!drag){ang=c;out()}}   // moved onto flatter ground: keep the aim inside the limits
+      if(!sl.ghost){const [lo,hi]=lim(),c=clamp(ang,lo,hi);if(c!==ang&&!drag){ang=c;out()}}   // moved onto flatter ground: keep the aim inside the limits
     }
     const was=active;active=!!(v.a&&sl);
     if(active&&!was){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}
     if(!active&&d){d=0;out()}
-    if(!active)drag=null;
-    q('.hint').textContent=active?(ready?'':'Drag back to aim · let go to lock in'):sl?'Wait for the next volley':'';
+    if(!active){drag=null;gdrag=false}
+    q('.hint').textContent=ghost()?(active?'Drag to move your ghost':'Ghost: wait for the next volley'):active?(ready||w==='shield'?'':'Drag back to aim · let go to lock in'):sl?'Wait for the next volley':'';
+    gpad.querySelector('.hint').textContent=q('.hint').textContent;
     if(!active&&!sl)q('.feed').textContent='';
     show();
   }
