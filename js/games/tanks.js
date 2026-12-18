@@ -134,6 +134,12 @@ function placeAll(){
   lobbySig=[...players.keys()].join();
 }
 const tilt=t=>clamp(Math.atan2(gAt(t.x+12)-gAt(t.x-12),24),-.5,.5);   // capped so a tank on a cliff edge doesn't stand on its side
+// How far the barrel can turn (degrees, 0 = right, 90 = up): level ground allows right-to-left (0–180);
+// on a slope the barrel can also point below level on the downhill side, as far as the slope plus DOWN_EXTRA.
+const DOWN_EXTRA=10;
+function aimRange(t){const d=tilt(t)*180/Math.PI;
+  return[d>3?-Math.round(d+DOWN_EXTRA):0,d<-3?180+Math.round(-d+DOWN_EXTRA):180]}
+const aimAng=t=>{const [lo,hi]=aimRange(t);return clamp(t.ang,lo,hi)};
 // Where the barrel turns (world): above the tank's middle, following the slope it sits on.
 function pivot(t){const a=tilt(t);return{x:t.x+Math.sin(a)*12,y:t.y-Math.cos(a)*12}}
 const rad=deg=>deg*Math.PI/180;
@@ -160,7 +166,7 @@ function fire(){
   state='fly';S.phase='busy';stateT=0;shells=[];
   // Everyone who's here fires; tanks of away players sit this one out. Launches are a beat apart so you can follow them.
   const shooters=shuffle([...players].filter(([,p])=>p.tk.alive&&!p.away));
-  shooters.forEach(([id,p],i)=>{const t=tk(p),a=rad(t.ang),pv=pivot(t),v=VMAX*T.speed*clamp(t.pow,.05,1);t.drive=0;
+  shooters.forEach(([id,p],i)=>{const t=tk(p);t.ang=aimAng(t);const a=rad(t.ang),pv=pivot(t),v=VMAX*T.speed*clamp(t.pow,.05,1);t.drive=0;
     shells.push({id,color:p.color,x:pv.x+Math.cos(a)*20,y:pv.y-Math.sin(a)*20,vx:Math.cos(a)*v,vy:-Math.sin(a)*v,delay:i*.18,age:0,trail:[],live:true})});
   if(!shooters.length)stateT=.5;
   S.banner();S.push();
@@ -311,7 +317,7 @@ function drawTank(id,p){
   const a=tilt(t),pv=pivot(t),dead=!t.alive&&state!=='lobby';
   const col=dead?'#4a4a4a':p.color;
   // barrel (absolute angle so everyone can read it)
-  if(!dead){const b=rad(t.ang);ctx.strokeStyle='#1d1f1c';ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(pv.x,pv.y);ctx.lineTo(pv.x+Math.cos(b)*22,pv.y-Math.sin(b)*22);ctx.stroke();
+  if(!dead){const b=rad(aimAng(t));ctx.strokeStyle='#1d1f1c';ctx.lineWidth=6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(pv.x,pv.y);ctx.lineTo(pv.x+Math.cos(b)*22,pv.y-Math.sin(b)*22);ctx.stroke();
     ctx.strokeStyle=col;ctx.lineWidth=2.5;ctx.stroke()}
   ctx.save();ctx.translate(t.x,t.y);ctx.rotate(a);
   ctx.fillStyle='#1d1f1c';ctx.beginPath();ctx.roundRect(-18,-8,36,9,4.5);ctx.fill();          // treads
@@ -356,7 +362,7 @@ function onCtl(id,c){
   const p=players.get(id);if(!p||!c||typeof c!=='object')return;const t=tk(p);
   if(+c.s!==t.seq)return;   // the phone hasn't caught up with a new round's aim yet
   if(state!=='aim'||!t.alive){t.drive=0;return}
-  if(typeof c.a==='number'&&isFinite(c.a))t.ang=clamp(Math.round(c.a),0,180);
+  if(typeof c.a==='number'&&isFinite(c.a))t.ang=clamp(Math.round(c.a),-60,240);   // fitted to the slope when drawn and fired (aimAng)
   if(typeof c.p==='number'&&isFinite(c.p))t.pow=clamp(c.p,.05,1);
   t.drive=c.d===1||c.d===-1?c.d:0;
   const r=c.ok===volley;if(r!==t.ready){t.ready=r;S.banner();S.push()}
@@ -392,7 +398,7 @@ function phoneView(id){
       :{t:result&&result.winner===p.name?'You won the round!':'Round over',s:`${t.wins} round win${t.wins===1?'':'s'} so far`}}
   if(!t.inRound)return{t:'Next round',s:'You’ll roll in when the next round starts. Watch the big screen!'};
   if(!t.alive)return{t:'Knocked out!',s:'Watch the rest of the round. You’re back next round.'};
-  const sl={ang:t.ang,pow:t.pow,seq:t.seq,turn:volley,fuel:T.fuel?t.fuel/T.fuel:0,drive:T.fuel>0,ready:t.ready,wind};
+  const [lo,hi]=aimRange(t),sl={ang:t.ang,pow:t.pow,lo,hi,seq:t.seq,turn:volley,fuel:T.fuel?t.fuel/T.fuel:0,drive:T.fuel>0,ready:t.ready,wind};
   if(state==='aim')return{t:t.ready?'Ready!':'Aim!',s:`${secs()}s left · ${t.hp} health${wind?` · wind ${Math.abs(wind)} ${wind>0?'→':'←'}`:''}`,a:true,sl};
   if(state==='intro')return{t:`Round ${roundNo}`,s:'Rolling in… get ready to aim.',sl};
   return{t:'Fire!',s:`Watch the big screen · ${t.hp} health`,sl};

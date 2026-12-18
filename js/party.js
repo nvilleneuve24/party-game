@@ -545,6 +545,8 @@ function SlingPad(root,send){
   const q=s=>root.querySelector(s),pad=q('.spad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
   const PULL=.42;
   let ang=45,pow=.6,seq=-1,volley=-1,ready=false,d=0,active=false,view={},drag=null;
+  // The barrel's limits (0 = right, 90 = up): 0–180 on level ground, wider on a slope (the host sends lo/hi).
+  const lim=()=>{const sl=view.sl||{};return[Number.isFinite(sl.lo)?sl.lo:0,Number.isFinite(sl.hi)?sl.hi:180]};
   const out=()=>send({ctl:{a:ang,p:+pow.toFixed(3),d,ok:ready?volley:0,s:seq}});
   const fullPx=()=>{const r=pad.getBoundingClientRect();return Math.max(60,Math.min(r.width,r.height)*PULL)};
   const show=()=>{q('.sling').hidden=!view.sl;q('.angV').textContent=`${ang}°`;q('.powV').textContent=`${Math.round(pow*100)}%`;
@@ -564,7 +566,7 @@ function SlingPad(root,send){
     const F=fullPx(),a=ang*Math.PI/180;
     // The meter always sits in the middle of the pad; the finger can start anywhere (only how far it moves counts).
     const o={x:r.width/2,y:r.height/2};
-    g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=2;g.beginPath();g.arc(o.x,o.y,F,Math.PI,0);g.stroke();g.setLineDash([]);
+    const [lo,hi]=lim();g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=2;g.beginPath();g.arc(o.x,o.y,F,-hi*Math.PI/180,-lo*Math.PI/180);g.stroke();g.setLineDash([]);
     g.font='800 11px Barlow,sans-serif';g.fillStyle='rgba(255,255,255,.5)';g.textAlign='left';g.fillText('100%',o.x+F+4,o.y-2);
     if(drag&&drag.f){const k=Math.min(1,F/Math.max(1,drag.len)),bx=o.x+(drag.f.x-drag.o.x)*k,by=o.y+(drag.f.y-drag.o.y)*k;   // the band, from the middle
       g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=3;g.beginPath();g.moveTo(o.x,o.y);g.lineTo(bx,by);g.stroke();
@@ -574,8 +576,10 @@ function SlingPad(root,send){
   }
   // Finger moved from o to f: the shot goes from f back through o (angle kept in the upper half: 0°–180°).
   function fromDrag(o,f){const dx=f.x-o.x,dy=f.y-o.y,len=Math.hypot(dx,dy);
-    let deg=Math.atan2(dy,-dx)*180/Math.PI;if(deg<0)deg=deg<-90?180:0;
-    ang=Math.round(clamp(deg,0,180));pow=clamp(len/fullPx(),.05,1);pow=Math.round(pow*100)/100;return len}
+    const [lo,hi]=lim();let deg=Math.atan2(dy,-dx)*180/Math.PI;   // −180…180
+    if(deg<lo&&deg+360<=hi)deg+=360;
+    if(deg<lo||deg>hi){const dist=a=>Math.abs(((deg-a)%360+540)%360-180);deg=dist(lo)<=dist(hi)?lo:hi}   // outside the limits: the nearer end
+    ang=Math.round(deg);pow=clamp(len/fullPx(),.05,1);pow=Math.round(pow*100)/100;return len}
   pad.addEventListener('pointerdown',e=>{if(!active)return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
     drag={o:{x:e.clientX-r.left,y:e.clientY-r.top},f:null,len:0};q('.hint').textContent='';e.preventDefault();draw()});
   pad.addEventListener('pointermove',e=>{if(!drag)return;const r=pad.getBoundingClientRect();drag.f={x:e.clientX-r.left,y:e.clientY-r.top};
@@ -589,7 +593,7 @@ function SlingPad(root,send){
   const hold=(btn,f)=>{let t=null;const stop=()=>{clearTimeout(t);t=null};
     btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();f();out();show();const rep=()=>{f();out();show();t=setTimeout(rep,70)};t=setTimeout(rep,350)});
     ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop))};
-  hold(q('.aL'),()=>{ang=clamp(ang+1,0,180)});hold(q('.aR'),()=>{ang=clamp(ang-1,0,180)});
+  hold(q('.aL'),()=>{ang=clamp(ang+1,...lim())});hold(q('.aR'),()=>{ang=clamp(ang-1,...lim())});
   hold(q('.pL'),()=>{pow=clamp(Math.round(pow*100-1)/100,.05,1)});hold(q('.pR'),()=>{pow=clamp(Math.round(pow*100+1)/100,.05,1)});
   // Drive: held = moving. Sent as state, so a lost "let go" can't leave the tank driving.
   const drv=(btn,dir)=>{btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();btn.setPointerCapture(e.pointerId);d=dir;out()});
@@ -603,6 +607,7 @@ function SlingPad(root,send){
       if(sl.seq!==seq){seq=sl.seq;ang=clamp(Math.round(+sl.ang||45),0,180);pow=clamp(+sl.pow||.6,.05,1);ready=false;d=0;out()}
       if(sl.turn!==volley){volley=sl.turn;ready=false;d=0;q('.feed').textContent='';out()}
       if(!sl.fuel&&d){d=0;out()}
+      {const [lo,hi]=lim(),c=clamp(ang,lo,hi);if(c!==ang&&!drag){ang=c;out()}}   // moved onto flatter ground: keep the aim inside the limits
     }
     const was=active;active=!!(v.a&&sl);
     if(active&&!was){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}
