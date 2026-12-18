@@ -3,18 +3,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pocket Tee</title>
 <!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
-<meta name="app-v" content="16">
+<meta name="app-v" content="17">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
 <section id="start" class="layer on">
   <div class="card">
     <h1>Pocket<span>Tee</span></h1>
-    <p class="lede">Arcade golf for the whole room. One screen shows the course; everyone swings by swiping on their phone.</p>
+    <p class="lede">Party games for the whole room. One screen shows the game; everyone plays on their phone.</p>
     <div class="stack" id="choose">
       <button class="go" id="bRejoin" hidden></button>
       <button class="go" id="bHost">Host on the big screen</button>
@@ -64,7 +64,7 @@
 
 <aside id="menu" class="card" hidden aria-label="Host menu">
   <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Host menu</h2><button class="alt sm" id="mClose" aria-label="Close menu">✕</button></div>
-  <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="mReset"></button><button class="alt sm" id="mSkip"></button><button class="alt sm" id="mLocal">Add player here</button></div>
+  <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="mReset"></button><button class="alt sm" id="mSkip"></button><button class="alt sm" id="mLocal">Add player here</button><button class="alt sm" id="mLobby">Back to lobby</button></div>
   <div class="row tgl"><span>Sound</span><button class="alt sm" id="mSound"></button></div>
   <h3>Tuning</h3>
   <div id="tunes"></div>
@@ -89,13 +89,14 @@
   <div class="card pscore" id="pScoreInline" hidden></div>
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
+  <div class="layout" data-layout="sling" id="psl" hidden></div>
   <p class="note" id="pnet" style="text-align:center"></p>
 </section>
 
 <section id="pmenu" class="layer" style="z-index:7">
   <div class="card">
     <div class="row" style="justify-content:space-between"><h2 style="font-size:20px">Host menu</h2><button class="alt sm" id="pmClose" aria-label="Close menu">✕</button></div>
-    <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="pmReset"></button><button class="alt sm" id="pmSkip"></button></div>
+    <div class="row" style="margin:14px 0 6px"><button class="alt sm" id="pmReset"></button><button class="alt sm" id="pmSkip"></button><button class="alt sm" id="pmLobby">Back to lobby</button></div>
     <div class="row tgl"><span>Big-screen sound</span><button class="alt sm" id="pmSound"></button></div>
     <h3 class="mh">Tuning</h3>
     <div id="ptunes"></div>
@@ -133,8 +134,9 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js?v=16"></script>
-<script src="js/sfx.js?v=16"></script>
-<script src="js/games/golf.js?v=16"></script>
-<script src="js/party.js?v=16"></script>
+<script src="js/net.js?v=17"></script>
+<script src="js/sfx.js?v=17"></script>
+<script src="js/games/golf.js?v=17"></script>
+<script src="js/games/tanks.js?v=17"></script>
+<script src="js/party.js?v=17"></script>
 </body></html>

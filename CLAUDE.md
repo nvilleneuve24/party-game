@@ -11,6 +11,7 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
   - `js/party.js` — party shell: start screen, rooms/codes, lobby, players & colours, turns, HUD/banner/toast/scoreboard, phone controller and control layouts (swipe pad).
   - `js/sfx.js` — sound effects synthesized with Web Audio (no audio files); host only; mute saved in localStorage.
   - `js/games/golf.js` — golf module: course, drawing, physics, turn order, all golf wording. The header comment lists the module interface a new game must provide.
+  - `js/games/tanks.js` — tanks module (see the Tanks section); its header lists the extra interface for everyone-at-once games.
 - Phones are generic: host sends each phone its status text, whether its controls are on, and the layout name (`st.pv`, `st.dv`, `st.lay`); phones send gestures as presence `input` `{id,kind:'choose'|'swing',…}` (+ `aim`) and ★ Host commands as `cmd` `{id,c:'start'|'next'|'reset'|'skip'|'sound'|'tune'}`.
 - **Player identity:** each phone has a permanent `pid` in localStorage (`party-pid`); players are keyed by pid, so sleep/reload/reconnect = same player. Last game saved in `party-last` → start screen shows "Rejoin ABCD as Name" (4 h). Phone watchdog reconnects by itself if the big screen goes quiet for 7 s (or on wake).
 - **Who's here** is decided by when we last heard from a peer (`seen`, from broadcasts/heartbeat), not the presence list (a dead phone lingers there ~30 s+). Silent 9 s → "away" (chip dashed); away on their turn 8 s more → turn passes; away players are never removed mid-game (lobby: dropped after 20 s).
@@ -54,6 +55,23 @@ Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience.
 - Recommended club: putter on the green or a short (≤60% of putter range) putt from the fairway; wedge if pin ≤ wedge range ×1.05; else driver.
 - Robot-golfer sim (sloppy: ±20% power, ±4° aim, perfect putting) averaged ≈ 2.9 / 5.2 / 5.5 on par 3/4/5 with wind (after the OOB-band change).
 - CSS gotcha: `[hidden]{display:none!important}` is global — without it, classes that set `display` (e.g. `.row`) silently un-hide elements (this caused the non-host "Host menu" flash).
+
+## Tanks (game 2, first playable built 2026-12-15, not yet playtested)
+
+Design calls Nolan made (2026-12-15): **everyone fires at once** (timer per volley), **last tank standing wins the round, most round wins takes the match** (3/5/7 rounds, default 3), **one shell type for now** (weapon picker later, can reuse golf's club picker), **tanks can drive a little** (fuel per volley).
+- `js/games/tanks.js`. Side view, world 1280×640, y down. Ground = one height per x (`ground[]`); a crater shortens each column by the part of the circle that was underground (dirt falls in, no overhangs). Painted into an off-screen picture, repainted after craters.
+- Flow: `teeOff/newRound` → `startRound` (new ground, tanks spread evenly in random order, drop in, 2.2 s) → `startAim` (new wind, fuel refilled, `S.allTurn()`) → fires when every present, alive tank is Ready (0.7 s grace) or time's up (`time`, default 20 s) → all shells fly together, launches 0.18 s apart → `settle` → next volley, or round over (≤1 tank left) → `S.nextTurn()` → scoreboard (Wins / Damage / K.O.s). Match ends after `rounds`, or early once nobody can catch the leader. Ties broken by damage.
+- Physics: gravity 250, full-power shell speed 570 (45° on flat ≈ 1300 units ≈ the world width, ~3 s). Wind −10…10 per volley, 5 units/s² per point. Blast radius 40: crater + damage up to 55 at the centre (two direct hits ≈ K.O.). Falling into a crater >35 units hurts a little. Away players' tanks don't fire.
+- Robot check (`tanksunit.cjs` in the scratchpad, 5 sloppy bots): ~15 volleys per round, up to 37. Watch round length in the playtest; ideas if it drags: more damage, sudden death after N volleys.
+- Tuning (☰ Menu): Shot speed, Blast size, Damage, plus the setup ones (Rounds, Time to aim, Wind, Driving per volley).
+- **Phone: slingshot layout** (`SlingPad()` in party.js, layout name `sling`): drag back anywhere on the pad, shot goes the opposite way, pull length = power (42% of the pad's short side = 100%). Letting go locks the shot in and marks Ready; drag again to change. ◀ ▶ angle and − + power nudge by 1 (hold to repeat). Hold Drive ◀ ▶ to move (fuel bar). Big Ready button toggles. The phone owns the aim and sends it as **live state** `ctl {a,p,d,ok,s}` (presence field, latest wins, so a lost "let go of Drive" can't leave a tank driving); host → `game.onCtl`. `s` = the host's aim reset number (`tk.seq`, bumped when tanks are placed) so a stale aim can't override a new round's; `ok` = the volley number you're ready for.
+
+## Shell additions for Tanks (2026-12-15)
+- **Game picker:** first row of Game setup (`_game`, index into `GAMES` in party.js). `useGame(name)` swaps the module (created once, kept in `mods`), rebuilds tuning sliders, loads that game's saved settings (`party-tune-<game>`), re-runs `newPlayer` for everyone. The big screen remembers the last game (`party-game`). A `setup` command carrying a different `_game` only switches games (the other values were for the old game).
+- **Back to lobby:** ☰ Menu button on the big screen and the ★ Host phone (`cmd 'lobby'`, `toLobby()`): back to the lobby to change games or settings; scores reset.
+- **Everyone at once:** shell phase `'all'` (`S.allTurn()`): no `turn`, anyone's input goes to `game.onInput`; the bottom bar uses `game.bannerAll()`.
+- Start screen text is now generic ("Party games for the whole room"); name/branding is still Pocket Tee (roadmap step 4).
+- Browser test: scratchpad `tanks-e2e.mjs` + `mock-supabase.js` (BroadcastChannel stand-in), served with `python3 -m http.server 8765`. Playwright's own browser download didn't match; launch with `executablePath` of the cached `chromium_headless_shell-1255`.
 
 ## To revisit with Nolan
 

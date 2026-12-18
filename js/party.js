@@ -17,16 +17,17 @@ const QUIET_MS=9000,AWAY_MS=500,SKIP_AWAY_MS=8000,LOBBY_DROP_MS=20000;
 let mode='start',room=null,rr=null,code='';
 // phase: 'lobby' → ['setup' (players build the next round on their phones)] → 'turn' (waiting on the current player)
 //        → 'busy' (shot/move playing out) → … → 'done' (scoreboard)
+//        'all' = everyone plays at once (tanks volleys): no one player is up, anyone's input goes to the game.
 let phase='lobby',turn=null,joinSeq=0;
 const players=new Map();
 
 // What the game module is allowed to see and call.
-const S={players,toast,nextTurn,push,banner:updateBanner,sfx:n=>{if(mode==='host')Sfx.play(n)},
+const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,sfx:n=>{if(mode==='host')Sfx.play(n)},
   get mode(){return mode},get turn(){return turn},
   get phase(){return phase},set phase(v){phase=v}};
-const GAME='golf',game=Games[GAME](S);
-const W=game.words;
-$('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textContent=W.reset;$('#mSkip').textContent=$('#pmSkip').textContent=W.newRound;
+// The games in the collection, in the order the lobby's Game picker lists them. The big screen remembers the last one.
+const GAMES=[['golf','Golf'],['tanks','Tanks']].filter(g=>Games[g[0]]);
+const mods={};let GAME='',game=null,W=null;
 
 /* ---------- big-screen canvas ---------- */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,sc=1,ox=0,oy=0;
@@ -89,10 +90,13 @@ function nextTurn(){
   turn=id;phase='turn';if(fresh&&game.onTurn)game.onTurn(id);
   updateBanner();chips();push();if(fresh)Sfx.play('turn');
 }
+// Everyone plays at once (the game opens this; it calls nextTurn() when the round is over).
+function allTurn(){turn=null;phase='all';updateBanner();chips();push();Sfx.play('turn')}
 function handleInput(id,m){
   // Calls, card picks and card plays can come from anyone at any time; the game decides if they count.
   if(m&&['call','card','pick'].includes(m.kind)&&game.onSideInput){game.onSideInput(id,m);chips();updateBanner();return}
   if(phase==='setup'){if(game.onSetupInput)game.onSetupInput(id,m);return}
+  if(phase==='all'){if(game.onInput)game.onInput(id,m);return}
   if(turn===id&&phase==='turn'){game.onInput(id,m);updateBanner()}
 }
 // The game's round functions return true when it starts a setup phase; it calls nextTurn() itself when that's done.
@@ -107,6 +111,12 @@ function resetRound(){
   $('#scores').classList.remove('on');if(wait){afterSetupStart();return}if($('#lobby').classList.contains('on')){chips();push();return}
   toast(W.resetToast);turn=null;nextTurn();
 }
+// Back to the lobby (from anywhere): to change games or settings. Scores start fresh.
+function toLobby(){
+  if(mode!=='host')return;phase='lobby';turn=null;$('#scores').classList.remove('on');$('#lobby').classList.add('on');
+  if(game.toLobby)game.toLobby();else game.regenerate();for(const p of players.values())game.newPlayer(p);
+  setupUI($('#lobbyOpts'),setupList(),bigSet);chips();lobbyList();updateBanner();push();
+}
 function skipRound(){if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound()}
 // Commands from the ★ Host phone (or the big-screen menu).
 function runCmd(m){
@@ -117,7 +127,11 @@ function runCmd(m){
   else if(m.c==='skip')skipRound();
   else if(m.c==='sound'){Sfx.setMuted(!Sfx.muted);soundLbl();push()}
   else if(m.c==='tune'){const t=(game.tunables||[]).find(t=>t.key===m.k);if(t)applyTune(t,m.v,true)}
-  else if(m.c==='setup'&&phase==='lobby'&&m.vals&&typeof m.vals==='object'){for(const k of game.setup||[])if(k in m.vals){const t=tuneOf(k);if(t)applyTune(t,m.vals[k],true)}}
+  else if(m.c==='lobby')toLobby();
+  else if(m.c==='setup'&&phase==='lobby'&&m.vals&&typeof m.vals==='object'){
+    // A different game picked: switch, and ignore the rest (those taps were for the old game's settings).
+    const gi=GAMES[+m.vals._game];if(gi&&gi[0]!==GAME){useGame(gi[0]);return}
+    for(const k of game.setup||[])if(k in m.vals){const t=tuneOf(k);if(t)applyTune(t,m.vals[k],true)}}
   else if(m.c==='setupDefaults'&&phase==='lobby'){for(const k of game.setup||[]){const t=tuneOf(k);if(t)applyTune(t,t.def,true)}}
 }
 
@@ -137,7 +151,7 @@ function updateBanner(){
   // The bar is always there on the big screen (so the course never jumps); between turns it shows just the hole.
   const el=$('#banner'),h0=el.offsetHeight;el.classList.add('on');
   const hi=game.barInfo?game.barInfo():{t:game.hudLabel(),s:''};$('#bnHole').textContent=hi.t;$('#bnHoleSub').textContent=hi.s;
-  const p=players.get(turn),b=p?game.banner(p):{title:'',sub:'',color:'',stats:null};
+  const p=players.get(turn),b=p?game.banner(p):game.bannerAll?game.bannerAll():{title:'',sub:'',color:'',stats:null};
   $('#bnTitle').textContent=b.title;$('#bnTitle').style.color=b.color;
   $('#bnSub').textContent=b.sub;
   $('#bnMeter').style.width=`${Math.round((b.meter||0)*100)}%`;
@@ -172,7 +186,8 @@ function push(){
   if(mode!=='host')return;
   const lead=leaderId(),pv={};
   for(const id of players.keys())if(id!=='local')pv[id]=decorate(game.phoneView(id),id,lead);
-  if(localCtl&&players.has('local'))localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap());
+  if(localCtl&&players.has('local')){const lay=game.layout||'swipe';for(const l of [lSwipe,lSling])l.hidden=l.dataset.layout!==lay;
+    if(lay==='sling')localSling.update(game.phoneView('local'));else localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap())}
   if(!rr)return;
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     leader:lead,nx:phase==='done'?game.scores().next:'',
@@ -215,6 +230,8 @@ function sync(){
     p.seen=now;if(p.away){p.away=false;changed=true}
     if(ps.name&&ps.name!==p.name){p.name=String(ps.name).slice(0,12);changed=true}
     if(typeof ps.aim==='number')p.aim=clamp(ps.aim,-45,45);
+    // ctl: a controller's live state (slingshot aim, drive button held, ready); only the latest matters.
+    if(ps.ctl&&typeof ps.ctl==='object'){const k=JSON.stringify(ps.ctl);if(k!==p.lastCtl){p.lastCtl=k;if(game.onCtl)game.onCtl(id,ps.ctl)}}
     const inp=ps.input;if(inp&&inp.id!==p.lastInput){p.lastInput=inp.id;handleInput(id,inp)}
     const cmd=ps.cmd;if(cmd&&cmd.id!==p.lastCmd){p.lastCmd=cmd.id;if(id===leaderId())runCmd(cmd)}
   }
@@ -244,15 +261,15 @@ const setMenu=open=>{menu.hidden=!open;$('#bMenu').setAttribute('aria-expanded',
 $('#bMenu').onclick=()=>setMenu(menu.hidden);$('#mClose').onclick=()=>setMenu(false);
 $('#mReset').onclick=()=>{runCmd({c:'reset'});setMenu(false)};
 $('#mSkip').onclick=()=>{runCmd({c:'skip'});setMenu(false)};
+$('#mLobby').onclick=()=>{runCmd({c:'lobby'});setMenu(false)};
 const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
 $('#mSound').onclick=()=>{runCmd({c:'sound'});Sfx.play('turn')};
 // Tuning: sliders come from the game; values are saved on this computer.
 var setupReady=false;  // the setup panel is drawn once every setting has its saved value
-const TKEY='party-tune-'+GAME;let saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
+// Each game's settings are saved separately on this computer.
+let TKEY='',saved={};
 // Toggles (t.toggle) show as an on/off button; everything else is a slider.
 const tuneOf=k=>(game.tunables||[]).find(t=>t.key===k);
-$('#tunes').innerHTML=(game.tunables||[]).filter(t=>t.menu!==false).map(t=>t.toggle?`<div class="row tgl"><span>${esc(t.label)}</span><button class="alt sm" id="tr-${t.key}"></button></div>`
-  :`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
 function applyTune(t,v,save){
   v=clamp(+v,t.min,t.max);if(!isFinite(v))return;game.setTune(t.key,v);tuneVals[t.key]=v;
   const tr=$('#tr-'+t.key);
@@ -260,11 +277,31 @@ function applyTune(t,v,save){
   if(setupReady)setupUI($('#lobbyOpts'),setupList(),bigSet);
   if(save){saved[t.key]=v;localStorage.setItem(TKEY,JSON.stringify(saved));updateBanner();push()}
 }
-for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);const tr=$('#tr-'+t.key);if(!tr)continue;
-  if(t.toggle)tr.onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else tr.oninput=e=>applyTune(t,e.target.value,true)}
+// Switch the big screen to another game (lobby only). Builds that game's tuning sliders and loads its saved settings.
+function useGame(name){
+  if(!Games[name])name=GAMES[0][0];
+  GAME=name;game=mods[name]||(mods[name]=Games[name](S));W=game.words;cam=null;
+  try{localStorage.setItem('party-game',name)}catch(e){}
+  $('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textContent=W.reset;$('#mSkip').textContent=$('#pmSkip').textContent=W.newRound;
+  TKEY='party-tune-'+GAME;saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
+  for(const k in tuneVals)delete tuneVals[k];
+  $('#tunes').innerHTML=(game.tunables||[]).filter(t=>t.menu!==false).map(t=>t.toggle?`<div class="row tgl"><span>${esc(t.label)}</span><button class="alt sm" id="tr-${t.key}"></button></div>`
+    :`<label class="tune"><span>${esc(t.label)}</span><b id="tv-${t.key}"></b><input type="range" id="tr-${t.key}" min="${t.min}" max="${t.max}" step="${t.step}"></label>`).join('');
+  $('#ptunes').innerHTML='';
+  const ready=setupReady;setupReady=false;
+  for(const t of game.tunables||[]){applyTune(t,saved[t.key]??t.def,false);const tr=$('#tr-'+t.key);if(!tr)continue;
+    if(t.toggle)tr.onclick=()=>applyTune(t,tuneVals[t.key]?0:1,true);else tr.oninput=e=>applyTune(t,e.target.value,true)}
+  setupReady=ready;
+  for(const p of players.values())game.newPlayer(p);
+  if(setupReady)setupUI($('#lobbyOpts'),setupList(),bigSet);
+  chips();lobbyList();updateBanner();push();
+}
 // Game setup (lobby): the big-screen card and the ★ Host phone show the same panel (game.setup lists the settings).
-function setupList(){return(game.setup||[]).map(tuneOf).filter(t=>t&&t.su).map(t=>({k:t.key,l:t.label,d:t.desc||'',type:t.su.type,opts:t.su.opts,parent:t.su.parent||'',v:tuneVals[t.key]}))}
-const bigSet=(k,v)=>{if(k==='*'){runCmd({c:'setupDefaults'});return}const t=tuneOf(k);if(t)applyTune(t,v,true)};
+// The first row picks the game itself (value = its place in GAMES).
+function setupList(){
+  const pick=GAMES.length>1?[{k:'_game',l:'Game',d:'',type:'choice',opts:GAMES.map((g,i)=>[i,g[1]]),parent:'',v:GAMES.findIndex(g=>g[0]===GAME)}]:[];
+  return pick.concat((game.setup||[]).map(tuneOf).filter(t=>t&&t.su).map(t=>({k:t.key,l:t.label,d:t.desc||'',type:t.su.type,opts:t.su.opts,parent:t.su.parent||'',v:tuneVals[t.key]})))}
+const bigSet=(k,v)=>{if(k==='*'){runCmd({c:'setupDefaults'});return}if(k==='_game'){const g=GAMES[+v];if(g&&phase==='lobby')useGame(g[0]);return}const t=tuneOf(k);if(t)applyTune(t,v,true)};
 // Builds the panel once per box, then only updates which buttons are lit. set(key,value); set('*') = defaults.
 // pend: values just tapped on this device, shown until the big screen confirms them (so quick taps don't flicker back).
 // Phones send every unconfirmed value each time: phone→host messages only keep the latest, so quick taps could get lost.
@@ -299,6 +336,7 @@ function setupUI(box,list,set){
     else if(it.type==='set')for(const bt of row.querySelectorAll('.dk')){const off=!!bt.dataset.need&&!val[bt.dataset.need];
       bt.classList.toggle('on',!!(v&Number(bt.dataset.bit)));bt.classList.toggle('na',off);bt.title=off?'Needs hole building on':''}}
 }
+useGame(localStorage.getItem('party-game')||'golf');
 setupReady=true;setupUI($('#lobbyOpts'),setupList(),bigSet);
 $('#mDefaults').onclick=()=>{saved={};localStorage.removeItem(TKEY);for(const t of game.tunables||[])applyTune(t,t.def,false);updateBanner();push()};
 
@@ -486,9 +524,100 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
   }
   return{update,resetAim:()=>setAim(0),nudge:d=>setAim(aim+d)};
 }
-// The on-screen player ("Couch") uses the same controller, wired straight into the game.
-const localCtl=Controller($('#lpad'),m=>{const p=players.get('local');if(!p)return;
+/* ---------- control layout: slingshot (tanks) ----------
+   Drag back anywhere on the pad, like pulling a slingshot: the shot goes the opposite way to your finger,
+   and the further you pull, the more power (a pull of PULL × the pad's short side = 100%). Letting go locks the shot in
+   and marks you Ready; drag again to change it before the volley fires. ◀ ▶ / − + nudge the angle and power by 1.
+   Drive buttons move the tank while held (only if the game sends sl.drive).
+   The phone owns the aim and sends it as live state: ctl {a angle° (0 = right, 90 = straight up), p power 0–1,
+   d drive −1/0/1, ok = the volley number you're ready for, s = which aim reset (seq) from the host it builds on}. */
+function SlingPad(root,send){
+  root.innerHTML=`<div class="sling">
+    <div class="slRead">
+      <div class="nud"><button class="alt aL" aria-label="Aim more left">◀</button><div><small>Angle</small><b class="angV">–</b></div><button class="alt aR" aria-label="Aim more right">▶</button></div>
+      <div class="nud"><button class="alt pL" aria-label="Less power">−</button><div><small>Power</small><b class="powV">–</b></div><button class="alt pR" aria-label="More power">+</button></div>
+    </div>
+    <div class="spad off"><canvas></canvas><div class="hint"></div></div>
+    <div class="drive"><button class="alt dL">◀ Drive</button><div class="fuel"><i></i><span>Fuel</span></div><button class="alt dR">Drive ▶</button></div>
+    <button class="go ready">Ready</button>
+    <p class="feed"></p></div>`;
+  const q=s=>root.querySelector(s),pad=q('.spad'),cvs=pad.querySelector('canvas'),g=cvs.getContext('2d');
+  const PULL=.42;
+  let ang=45,pow=.6,seq=-1,volley=-1,ready=false,d=0,active=false,view={},drag=null;
+  const out=()=>send({ctl:{a:ang,p:+pow.toFixed(3),d,ok:ready?volley:0,s:seq}});
+  const fullPx=()=>{const r=pad.getBoundingClientRect();return Math.max(60,Math.min(r.width,r.height)*PULL)};
+  const show=()=>{q('.sling').hidden=!view.sl;q('.angV').textContent=`${ang}°`;q('.powV').textContent=`${Math.round(pow*100)}%`;
+    const rb=q('.ready');rb.hidden=!active;rb.textContent=ready?'✓ Ready (tap to change)':'Ready to fire';rb.className=ready?'alt ready on':'go ready';
+    for(const b of root.querySelectorAll('.nud button'))b.disabled=!active;
+    const dv=q('.drive');dv.hidden=!(view.sl&&view.sl.drive);q('.fuel i').style.width=`${Math.round(clamp(+(view.sl&&view.sl.fuel)||0,0,1)*100)}%`;
+    for(const b of dv.querySelectorAll('button'))b.disabled=!active||!(view.sl&&view.sl.fuel>0);
+    pad.classList.toggle('off',!active);draw()};
+  // Arrow in the shot direction, coloured by power.
+  function arrow(x,y,a,len,col,w){const ex=x+Math.cos(a)*len,ey=y-Math.sin(a)*len;
+    g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(x,y);g.lineTo(ex,ey);g.stroke();
+    const h=Math.max(10,w*2.2);g.beginPath();g.moveTo(ex+Math.cos(a)*h*.4,ey-Math.sin(a)*h*.4);g.lineTo(ex-Math.cos(a-.5)*h,ey+Math.sin(a-.5)*h);g.lineTo(ex-Math.cos(a+.5)*h,ey+Math.sin(a+.5)*h);g.closePath();g.fillStyle=col;g.fill()}
+  function draw(){
+    const r=pad.getBoundingClientRect(),dp=Math.min(2,devicePixelRatio||1);
+    if(cvs.width!==Math.round(r.width*dp)||cvs.height!==Math.round(r.height*dp)){cvs.width=Math.round(r.width*dp);cvs.height=Math.round(r.height*dp)}
+    g.setTransform(dp,0,0,dp,0,0);g.clearRect(0,0,r.width,r.height);
+    const F=fullPx(),a=ang*Math.PI/180;
+    // Where the arrow starts: the finger-down point while dragging, otherwise low in the middle of the pad.
+    const o=drag?drag.o:{x:r.width/2,y:Math.min(r.height-24,r.height*.5+F*.55)};
+    g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=2;g.beginPath();g.arc(o.x,o.y,F,Math.PI,0);g.stroke();g.setLineDash([]);
+    g.font='800 11px Barlow,sans-serif';g.fillStyle='rgba(255,255,255,.5)';g.textAlign='left';g.fillText('100%',o.x+F+4,o.y-2);
+    if(drag&&drag.f){g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=3;g.beginPath();g.moveTo(o.x,o.y);g.lineTo(drag.f.x,drag.f.y);g.stroke();   // the band
+      g.beginPath();g.arc(drag.f.x,drag.f.y,13,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill()}
+    arrow(o.x,o.y,a,Math.max(14,pow*F),powColor(pow),7);
+    g.beginPath();g.arc(o.x,o.y,6,0,7);g.fillStyle='#fff';g.fill();
+  }
+  // Finger moved from o to f: the shot goes from f back through o (angle kept in the upper half: 0°–180°).
+  function fromDrag(o,f){const dx=f.x-o.x,dy=f.y-o.y,len=Math.hypot(dx,dy);
+    let deg=Math.atan2(dy,-dx)*180/Math.PI;if(deg<0)deg=deg<-90?180:0;
+    ang=Math.round(clamp(deg,0,180));pow=clamp(len/fullPx(),.05,1);pow=Math.round(pow*100)/100;return len}
+  pad.addEventListener('pointerdown',e=>{if(!active)return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
+    drag={o:{x:e.clientX-r.left,y:e.clientY-r.top},f:null,len:0};q('.hint').textContent='';e.preventDefault();draw()});
+  pad.addEventListener('pointermove',e=>{if(!drag)return;const r=pad.getBoundingClientRect();drag.f={x:e.clientX-r.left,y:e.clientY-r.top};
+    drag.len=Math.hypot(drag.f.x-drag.o.x,drag.f.y-drag.o.y);if(drag.len>12){fromDrag(drag.o,drag.f);out()}show()});
+  pad.addEventListener('pointerup',()=>{if(!drag)return;const ok=drag.len>12;drag=null;
+    if(ok){ready=true;out();q('.feed').textContent='Locked in! Drag again to change it.';try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}}
+    else q('.feed').textContent='Drag back further, then let go.';show()});
+  pad.addEventListener('pointercancel',()=>{drag=null;draw()});
+  new ResizeObserver(()=>draw()).observe(pad);
+  // Hold a nudge button to keep going.
+  const hold=(btn,f)=>{let t=null;const stop=()=>{clearTimeout(t);t=null};
+    btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();f();out();show();const rep=()=>{f();out();show();t=setTimeout(rep,70)};t=setTimeout(rep,350)});
+    ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop))};
+  hold(q('.aL'),()=>{ang=clamp(ang+1,0,180)});hold(q('.aR'),()=>{ang=clamp(ang-1,0,180)});
+  hold(q('.pL'),()=>{pow=clamp(Math.round(pow*100-1)/100,.05,1)});hold(q('.pR'),()=>{pow=clamp(Math.round(pow*100+1)/100,.05,1)});
+  // Drive: held = moving. Sent as state, so a lost "let go" can't leave the tank driving.
+  const drv=(btn,dir)=>{btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();btn.setPointerCapture(e.pointerId);d=dir;out()});
+    ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>btn.addEventListener(ev,()=>{if(d===dir){d=0;out()}}))};
+  drv(q('.dL'),-1);drv(q('.dR'),1);
+  q('.ready').onclick=()=>{if(!active)return;ready=!ready;out();q('.feed').textContent=ready?'Ready! You can still change your shot.':'Not ready. Aim, then tap Ready.';show()};
+  function update(v){
+    v=v||{};view=v;const sl=v.sl;
+    if(sl){
+      // A new round: the host resets everyone's aim; take it.
+      if(sl.seq!==seq){seq=sl.seq;ang=clamp(Math.round(+sl.ang||45),0,180);pow=clamp(+sl.pow||.6,.05,1);ready=false;d=0;out()}
+      if(sl.turn!==volley){volley=sl.turn;ready=false;d=0;q('.feed').textContent='';out()}
+      if(!sl.fuel&&d){d=0;out()}
+    }
+    const was=active;active=!!(v.a&&sl);
+    if(active&&!was){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}
+    if(!active&&d){d=0;out()}
+    if(!active)drag=null;
+    q('.hint').textContent=active?(ready?'':'Drag back to aim · let go to lock in'):sl?'Wait for the next volley':'';
+    if(!active&&!sl)q('.feed').textContent='';
+    show();
+  }
+  return{update};
+}
+// The on-screen player ("Couch") uses the same controllers, wired straight into the game.
+const lpad=$('#lpad'),lSwipe=document.createElement('div'),lSling=document.createElement('div');
+lSwipe.className=lSling.className='layout';lSwipe.dataset.layout='swipe';lSling.dataset.layout='sling';lpad.append(lSwipe,lSling);
+const localCtl=Controller(lSwipe,m=>{const p=players.get('local');if(!p)return;
   if(typeof m.aim==='number')p.aim=m.aim;if(m.input)handleInput('local',m.input);push()},{me:()=>'local'});
+const localSling=SlingPad(lSling,m=>{if(m.ctl&&players.has('local')&&game.onCtl)game.onCtl('local',m.ctl)});
 
 function watchConn(el){
   let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected|Reconnecting/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
@@ -503,6 +632,7 @@ const pctl=Controller($('#pctl'),m=>{if(!rr)return;
   if(typeof m.aim==='number'){pAim=m.aim;rr.presence({aim:pAim}).catch(()=>{})}
   if(m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='Swing didn’t send. Try again.'});
 },{phone:true,me:()=>pid,local:w=>{if(w==='cards')setHand(true)}});
+const psl=SlingPad($('#psl'),m=>{if(rr&&m.ctl)rr.presence({ctl:m.ctl}).catch(()=>{})});
 const sendCmd=(c,extra)=>rr&&rr.presence({cmd:{id:uid(),c,...extra}}).catch(()=>{});
 function phoneRender(){
   if(!rr)return;const pe=rr.peers();
@@ -519,7 +649,7 @@ function phoneRender(){
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · Code ${code}`;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
+  if(st.lay==='sling')psl.update(v);else pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
   // ★ Host controls
   const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
@@ -593,6 +723,7 @@ const setPMenu=open=>{pmenuOpen=open;$('#pmenu').classList.toggle('on',open);if(
 $('#pMenuBtn').onclick=()=>setPMenu(true);$('#pmClose').onclick=()=>setPMenu(false);
 $('#pmReset').onclick=()=>{sendCmd('reset');setPMenu(false)};
 $('#pmSkip').onclick=()=>{sendCmd('skip');setPMenu(false)};
+$('#pmLobby').onclick=()=>{sendCmd('lobby');setPMenu(false)};
 $('#pmSound').onclick=()=>sendCmd('sound');
 function fillPMenu(m){
   if(!m)return;$('#pmSound').textContent=m.snd?'On':'Off';
