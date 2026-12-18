@@ -525,7 +525,8 @@ function Controller(root,send,{phone=false,me=()=>null,local=()=>{}}={}){
   return{update,resetAim:()=>setAim(0),nudge:d=>setAim(aim+d)};
 }
 /* ---------- control layout: slingshot (tanks) ----------
-   Drag back anywhere on the pad, like pulling a slingshot: the shot goes the opposite way to your finger,
+   Drag back anywhere on the pad, like pulling a slingshot: the shot goes the opposite way to your finger's movement
+   (the meter stays in the middle of the pad; the band shows the pull from there),
    and the further you pull, the more power (a pull of PULL × the pad's short side = 100%). Letting go locks the shot in
    and marks you Ready; drag again to change it before the volley fires. ◀ ▶ / − + nudge the angle and power by 1.
    Drive buttons move the tank while held (only if the game sends sl.drive).
@@ -561,12 +562,13 @@ function SlingPad(root,send){
     if(cvs.width!==Math.round(r.width*dp)||cvs.height!==Math.round(r.height*dp)){cvs.width=Math.round(r.width*dp);cvs.height=Math.round(r.height*dp)}
     g.setTransform(dp,0,0,dp,0,0);g.clearRect(0,0,r.width,r.height);
     const F=fullPx(),a=ang*Math.PI/180;
-    // Where the arrow starts: the finger-down point while dragging, otherwise low in the middle of the pad.
-    const o=drag?drag.o:{x:r.width/2,y:Math.min(r.height-24,r.height*.5+F*.55)};
+    // The meter always sits in the middle of the pad; the finger can start anywhere (only how far it moves counts).
+    const o={x:r.width/2,y:r.height/2};
     g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.28)';g.lineWidth=2;g.beginPath();g.arc(o.x,o.y,F,Math.PI,0);g.stroke();g.setLineDash([]);
     g.font='800 11px Barlow,sans-serif';g.fillStyle='rgba(255,255,255,.5)';g.textAlign='left';g.fillText('100%',o.x+F+4,o.y-2);
-    if(drag&&drag.f){g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=3;g.beginPath();g.moveTo(o.x,o.y);g.lineTo(drag.f.x,drag.f.y);g.stroke();   // the band
-      g.beginPath();g.arc(drag.f.x,drag.f.y,13,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill()}
+    if(drag&&drag.f){const k=Math.min(1,F/Math.max(1,drag.len)),bx=o.x+(drag.f.x-drag.o.x)*k,by=o.y+(drag.f.y-drag.o.y)*k;   // the band, from the middle
+      g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=3;g.beginPath();g.moveTo(o.x,o.y);g.lineTo(bx,by);g.stroke();
+      g.beginPath();g.arc(bx,by,13,0,7);g.fillStyle='rgba(255,255,255,.9)';g.fill()}
     arrow(o.x,o.y,a,Math.max(14,pow*F),powColor(pow),7);
     g.beginPath();g.arc(o.x,o.y,6,0,7);g.fillStyle='#fff';g.fill();
   }

@@ -25,34 +25,56 @@ const tunables=[
   {key:'time',label:'Time to aim',desc:'Each volley fires when everyone’s ready, or when this runs out.',min:10,max:60,step:5,def:20,fmt:v=>`${v} s`,su:{type:'choice',opts:[[15,'15 s'],[20,'20 s'],[30,'30 s'],[45,'45 s']]}},
   {key:'wind',label:'Wind strength',min:0,max:2,step:.1,def:1,fmt:v=>v===0?'off':`${Math.round(v*100)}%`,su:{type:'choice',opts:[[0,'Calm'],[1,'Normal'],[1.6,'Wild']]}},
   {key:'fuel',label:'Driving per volley',desc:'How far your tank can drive before each shot.',min:0,max:200,step:10,def:70,fmt:v=>v?`${v}`:'off',su:{type:'choice',opts:[[0,'Off'],[70,'Short'],[140,'Long']]}},
+  {key:'map',label:'Map',desc:'Random picks a different map each round.',min:0,max:4,step:1,def:0,menu:false,fmt:v=>v?MAPS[v-1].name:'Random',su:{type:'choice',opts:[[0,'Random'],[1,'Hills'],[2,'Mountain'],[3,'Canyon'],[4,'Islands']]}},
   {key:'speed',label:'Shot speed',min:.7,max:1.3,step:.05,def:1,fmt:v=>`${Math.round(v*100)}%`},
   {key:'blast',label:'Blast size',min:20,max:70,step:5,def:40,fmt:v=>`${v}`},
   {key:'dmg',label:'Damage',min:.5,max:2,step:.1,def:1,fmt:v=>`${Math.round(v*100)}%`},
 ];
-const SETUP=['rounds','time','wind','fuel'];
+const SETUP=['map','rounds','time','wind','fuel'];
 const T={};for(const t of tunables)T[t.key]=t.def;
 const players=S.players;
 
 // state: 'lobby' | 'intro' (tanks drop in) | 'aim' (timer running) | 'fly' (volley in the air) | 'over' (round won) | 'done'
 let state='lobby',roundNo=1,volley=0,aimLeft=0,lastSec=-1,wind=0,stateT=0,readyHold=0;
-let ground=null,art=null,artDirty=true,bg=null;
+let ground=null,art=null,artDirty=true,bg=null,map=null;
 let shells=[],fx=[],nums=[],shake=0,result=null,clock=0,lobbySig='';
 let ctx=null;
 
-/* ---------- terrain ---------- */
-// Ground height (top surface y) for every whole x. Rolling hills from a few overlapping waves, sometimes a big
-// mountain or valley in the middle so the arcs matter.
+/* ---------- maps ----------
+   Each map is a ground shape plus a look. water: a sea level (y) — ground below it is sea; a tank whose ground
+   ends up underwater sinks (out of the round), and shells that hit the water just splash. */
+const waves=(n,amp)=>{const w=[];for(let i=0;i<n;i++)w.push({a:rnd(.5,1)*amp/(i*.7+1),f:rnd(.6,1.4)*(i+1),p:rnd(0,7)});
+  return x=>w.reduce((y,v)=>y+Math.sin(x/W*Math.PI*2*v.f+v.p)*v.a,0)};
+const bump=(x,c,w)=>Math.exp(-Math.pow((x-c)/w,2));
+const ramp=(x,a,b)=>{const k=clamp((x-a)/(b-a),0,1);return k*k*(3-2*k)};   // smooth 0→1 between a and b
+const MAPS=[
+  {key:'hills',name:'Rolling Hills',night:true,
+    sky:['#0b1024','#2a2550','#6b3f55'],hills:['#3a2c4a','#2c2340'],dirt:['#8a5a32','#5e3b20','#2d1c10'],grass:'#6dbb45',
+    shape(){const wv=waves(4,60),base=H*rnd(.6,.7),valley=Math.random()<.35;
+      return x=>base+wv(x)+(valley?bump(x,W/2,W*.16)*H*.14:0)}},
+  {key:'mountain',name:'Mountain Pass',sun:[.8,.16],
+    sky:['#3f86c9','#8cc4ea','#d9eef7'],hills:['#9fb7cf','#7f9bb6'],dirt:['#7b7568','#5a554b','#2e2b26'],grass:'#5fa83c',snow:H*.42,
+    shape(){const wv=waves(3,22),base=H*rnd(.74,.8),peak=H*rnd(.42,.5),c=W/2+rnd(-60,60),w=W*rnd(.13,.17);
+      return x=>base+wv(x)-bump(x,c,w)*peak-bump(x,c,w*2.2)*H*.05}},
+  {key:'canyon',name:'Canyon',sun:[.22,.34],noClouds:true,
+    sky:['#5b2a6e','#e0684b','#f7c26b'],hills:['#b4574a','#8e3f3c'],dirt:['#d27a43','#a4532b','#5a2a15'],grass:'#e9a25b',
+    shape(){const wv=waves(3,10),top=H*rnd(.4,.46),floor=H*rnd(.8,.84),a=W*rnd(.3,.36),b=W*rnd(.64,.7),mid=Math.random()<.5;
+      return x=>{const inside=ramp(x,a-26,a+26)*(1-ramp(x,b-26,b+26));
+        return top+(floor-top)*inside+wv(x)-(mid?bump(x,(a+b)/2,30)*H*.16*inside:0)}}},
+  {key:'islands',name:'Islands',night:true,water:H*.76,
+    sky:['#050a1c','#12234a','#2b4a70'],hills:['#1c2c48','#15223a'],dirt:['#c9b27a','#8a6f45','#3b2c1a'],grass:'#4fae5a',
+    shape(){const n=Math.random()<.5?3:4,wv=waves(3,10),c=[],gap=W/n;for(let i=0;i<n;i++)c.push({x:gap*(i+.5)+rnd(-.12,.12)*gap,h:H*rnd(.2,.3),w:gap*rnd(.24,.3)});
+      return x=>H*.9+wv(x)-c.reduce((m,k)=>Math.max(m,bump(x,k.x,k.w)*(k.h+H*.14)),0)}},
+];
+function pickMap(){
+  if(T.map)return MAPS[clamp(T.map,1,MAPS.length)-1];
+  const others=MAPS.filter(m=>m!==map);return others[Math.floor(Math.random()*others.length)];
+}
+const isLand=x=>!map.water||gAt(x)<map.water-14;
+// Ground height (top surface y) for every whole x, from the map's shape.
 function makeGround(){
-  const g=new Float32Array(W+1),waves=[];
-  for(let i=0;i<4;i++)waves.push({a:rnd(14,60)/(i*.7+1),f:rnd(.6,1.4)*(i+1),p:rnd(0,7)});
-  const style=Math.random(),base=H*rnd(.6,.7);
-  for(let x=0;x<=W;x++){
-    let y=base;for(const w of waves)y+=Math.sin(x/W*Math.PI*2*w.f+w.p)*w.a;
-    const m=Math.exp(-Math.pow((x-W/2)/(W*.16),2));
-    if(style<.35)y-=m*H*.28;          // mountain in the middle
-    else if(style<.55)y+=m*H*.14;     // valley in the middle
-    g[x]=clamp(y,H*.25,H*.9);
-  }
+  const g=new Float32Array(W+1),f=map.shape();
+  for(let x=0;x<=W;x++)g[x]=clamp(f(x),H*.2,H*.92);
   return g;
 }
 const gAt=x=>{if(x<=0)return ground[0];if(x>=W)return ground[W];const i=Math.floor(x),f=x-i;return ground[i]*(1-f)+ground[i+1]*f};
@@ -77,10 +99,12 @@ function paintGround(){
   if(!art){art=document.createElement('canvas');art.width=W;art.height=H}
   const g=art.getContext('2d');g.clearRect(0,0,W,H);
   g.beginPath();g.moveTo(0,H);for(let x=0;x<=W;x+=2)g.lineTo(x,ground[x]);g.lineTo(W,ground[W]);g.lineTo(W,H);g.closePath();
-  const gr=g.createLinearGradient(0,H*.25,0,H);gr.addColorStop(0,'#8a5a32');gr.addColorStop(.5,'#5e3b20');gr.addColorStop(1,'#2d1c10');g.fillStyle=gr;g.fill();
-  // grass edge
+  const d=map.dirt,gr=g.createLinearGradient(0,H*.25,0,H);gr.addColorStop(0,d[0]);gr.addColorStop(.5,d[1]);gr.addColorStop(1,d[2]);g.fillStyle=gr;g.fill();
+  // grass edge (snow above the snow line)
   g.beginPath();for(let x=0;x<=W;x+=2)x?g.lineTo(x,ground[x]):g.moveTo(x,ground[x]);
-  g.strokeStyle='#6dbb45';g.lineWidth=5;g.lineJoin='round';g.stroke();
+  g.strokeStyle=map.grass;g.lineWidth=5;g.lineJoin='round';g.stroke();
+  if(map.snow){g.save();g.beginPath();g.rect(0,0,W,map.snow);g.clip();g.beginPath();for(let x=0;x<=W;x+=2)x?g.lineTo(x,ground[x]):g.moveTo(x,ground[x]);
+    g.strokeStyle='#f4f8ff';g.lineWidth=12;g.stroke();g.restore()}
   g.strokeStyle='rgba(255,255,255,.18)';g.lineWidth=1.5;g.stroke();
   artDirty=false;
 }
@@ -88,8 +112,9 @@ function paintGround(){
 function makeBackdrop(){
   const hills=[];for(let k=0;k<2;k++){const pts=[],a=rnd(20,50),f=rnd(1,2.5),p=rnd(0,7),b=H*(.42+k*.1);
     for(let x=-400;x<=W+400;x+=20)pts.push([x,b+Math.sin(x/W*Math.PI*2*f+p)*a+Math.sin(x/W*Math.PI*7+p*2)*a*.3]);hills.push(pts)}
-  const stars=[];for(let i=0;i<70;i++)stars.push([rnd(-400,W+400),rnd(-200,H*.45),rnd(.5,1.6)]);
-  return{hills,stars};
+  const stars=[];if(map.night)for(let i=0;i<70;i++)stars.push([rnd(-400,W+400),rnd(-200,H*.45),rnd(.5,1.6)]);
+  const clouds=[];if(!map.night&&!map.noClouds)for(let i=0;i<5;i++)clouds.push([rnd(-100,W+100),rnd(40,200),rnd(.7,1.4)]);
+  return{hills,stars,clouds};
 }
 
 /* ---------- tanks ---------- */
@@ -102,11 +127,13 @@ function newPlayer(p){
 // Spread the tanks evenly across the map in a random order.
 function placeAll(){
   const list=shuffle([...players.values()].filter(p=>p.tk)),n=list.length,gap=(W-160)/Math.max(1,n);
-  list.forEach((p,i)=>{const t=tk(p),x=clamp(80+gap*(i+.5)+rnd(-.22,.22)*gap,40,W-40);t.x=x;flatten(x,18);
+  list.forEach((p,i)=>{const t=tk(p);let x=clamp(80+gap*(i+.5)+rnd(-.22,.22)*gap,40,W-40);
+    if(!isLand(x)){let best=null;for(let d=4;d<W;d+=4){for(const c of[x-d,x+d])if(c>30&&c<W-30&&isLand(c)){best=c;break}if(best!==null)break}if(best!==null)x=best}
+    t.x=x;flatten(x,18);
     t.y=gAt(x);t.ang=x<W/2?rnd(45,65):rnd(115,135);t.pow=.6;t.seq++});
   lobbySig=[...players.keys()].join();
 }
-const tilt=t=>Math.atan2(gAt(t.x+12)-gAt(t.x-12),24);
+const tilt=t=>clamp(Math.atan2(gAt(t.x+12)-gAt(t.x-12),24),-.5,.5);   // capped so a tank on a cliff edge doesn't stand on its side
 // Where the barrel turns (world): above the tank's middle, following the slope it sits on.
 function pivot(t){const a=tilt(t);return{x:t.x+Math.sin(a)*12,y:t.y-Math.cos(a)*12}}
 const rad=deg=>deg*Math.PI/180;
@@ -115,11 +142,12 @@ function aliveIds(){return[...players].filter(([,p])=>p.tk.alive).map(([id])=>id
 function inRoundIds(){return[...players].filter(([,p])=>p.tk.inRound).map(([id])=>id)}
 
 /* ---------- rounds and volleys ---------- */
+function newMap(){map=pickMap();ground=makeGround();bg=makeBackdrop();artDirty=true}
 function startRound(){
-  ground=makeGround();bg=makeBackdrop();artDirty=true;shells=[];fx=[];nums=[];result=null;volley=0;
+  newMap();bg=makeBackdrop();artDirty=true;shells=[];fx=[];nums=[];result=null;volley=0;
   placeAll();
   for(const p of players.values()){const t=tk(p);t.hp=100;t.alive=true;t.inRound=true;t.falling=true;t.vy=0;t.fallFrom=-9999;t.y=-60-Math.random()*120;t.ready=false;t.drive=0}
-  state='intro';stateT=2.2;S.phase='busy';S.toast(`Round ${roundNo}`,T.rounds>1?`of ${T.rounds}`:'');S.sfx('turn');S.banner();S.push();
+  state='intro';stateT=2.2;S.phase='busy';S.toast(`Round ${roundNo}`,(T.rounds>1?`of ${T.rounds} · `:'')+map.name);S.sfx('turn');S.banner();S.push();
 }
 function startAim(){
   volley++;state='aim';aimLeft=T.time;lastSec=-1;readyHold=0;
@@ -187,6 +215,8 @@ function update(dt){
     if(t.falling&&t.y>=g-.5){t.y=g;t.falling=false;const fall=t.fallFrom>-999?t.y-t.fallFrom:0;t.vy=0;
       if(t.alive&&fall>35&&state!=='intro'){hurt(id,p,Math.min(30,Math.round((fall-35)*.3)),null,null);S.sfx('thud')}}
     else if(!t.falling)t.y=g;
+    if(map.water&&t.alive&&!t.falling&&state!=='lobby'&&state!=='intro'&&t.y>map.water+4){
+      fx.push({k:'splash',x:t.x,y:map.water,t:0});S.sfx('splash');nums.push({x:t.x,y:map.water-50,v:'Sunk!',c:'#7fd3ff',t:-.1,big:true});hurt(id,p,t.hp,null,null)}
   }
   if(state==='intro'){stateT-=dt;if(stateT<=0&&![...players.values()].some(p=>p.tk.falling))startAim()}
   else if(state==='aim'){
@@ -194,7 +224,7 @@ function update(dt){
     // driving
     for(const p of players.values()){const t=tk(p);if(!t.alive||!t.drive||t.fuel<=0||t.falling)continue;
       const step=Math.min(t.fuel,DRIVE_SPEED*dt),nx=clamp(t.x+t.drive*step,20,W-20);
-      if(gAt(t.x)-gAt(nx)>step*1.6)continue;   // too steep to climb (y grows downward, so this is the rise)
+      if(gAt(t.x)-gAt(nx)>step*1.6||!isLand(nx)&&isLand(t.x))continue;   // too steep, or would drive into the sea   // too steep to climb (y grows downward, so this is the rise)
       t.fuel-=Math.abs(nx-t.x);t.x=nx}
     const sec=Math.max(0,Math.ceil(aimLeft));if(sec!==lastSec){lastSec=sec;if(sec<=3&&sec>0)S.sfx('tap');S.banner();S.push()}
     const here=[...players.values()].filter(p=>p.tk.alive&&!p.away),allReady=here.length&&here.every(p=>p.tk.ready);
@@ -208,6 +238,7 @@ function update(dt){
       for(let k=0;k<n&&s.live;k++){
         s.age+=h;s.vx+=ax*h;s.vy+=G*h;s.x+=s.vx*h;s.y+=s.vy*h;
         if(s.x<-60||s.x>W+60||s.y>H+20){s.live=false;break}
+        if(map.water&&s.y>=map.water&&(s.x<0||s.x>W||gAt(s.x)>map.water)){s.live=false;fx.push({k:'splash',x:s.x,y:map.water,t:0});S.sfx('splash');break}
         if(s.x>=0&&s.x<=W&&s.y>=gAt(s.x)){explode(s,s.x,gAt(s.x));break}
         for(const [id,p] of players){const t=tk(p);if(!t.alive||(id===s.id&&s.age<.35))continue;const c=centre(t);
           if(Math.hypot(c.x-s.x,c.y-s.y)<HIT_R){explode(s,s.x,s.y);break}}
@@ -220,7 +251,7 @@ function update(dt){
   else if(state==='over'){stateT-=dt;if(stateT<=0){state='done';S.nextTurn()}}
   // effects
   for(const f of fx){f.t+=dt;if(f.k==='dirt'){f.vy+=G*1.2*dt;f.x+=f.vx*dt;f.y+=f.vy*dt}}
-  fx=fx.filter(f=>f.k==='boom'?f.t<.9:f.t<f.life);
+  fx=fx.filter(f=>f.k==='boom'?f.t<.9:f.k==='splash'?f.t<1:f.t<f.life);
   for(const m of nums)m.t+=dt;nums=nums.filter(m=>m.t<1.6);
   shake=Math.max(0,shake-dt*30);
 }
@@ -230,16 +261,24 @@ function render(c){
   ctx=c;if(!ground)return;if(artDirty)paintGround();
   ctx.save();if(shake>0)ctx.translate(rnd(-shake,shake)*.5,rnd(-shake,shake)*.5);
   // sky (drawn well past the world edges so any screen shape is filled)
-  const sk=ctx.createLinearGradient(0,-300,0,H);sk.addColorStop(0,'#0b1024');sk.addColorStop(.55,'#2a2550');sk.addColorStop(1,'#6b3f55');
+  const sk=ctx.createLinearGradient(0,-300,0,H);sk.addColorStop(0,map.sky[0]);sk.addColorStop(.55,map.sky[1]);sk.addColorStop(1,map.sky[2]);
   ctx.fillStyle=sk;ctx.fillRect(-2000,-2000,W+4000,H+2000);
+  if(map.sun){const [sx,sy]=map.sun;ctx.beginPath();ctx.arc(W*sx,H*sy,90,0,7);ctx.fillStyle='rgba(255,240,200,.18)';ctx.fill();
+    ctx.beginPath();ctx.arc(W*sx,H*sy,42,0,7);ctx.fillStyle=map.night?'#eef':'#fff6d8';ctx.fill()}
+  else if(map.night){ctx.beginPath();ctx.arc(W*.82,H*.14,60,0,7);ctx.fillStyle='rgba(240,240,220,.08)';ctx.fill();
+    ctx.beginPath();ctx.arc(W*.82,H*.14,28,0,7);ctx.fillStyle='#ece9d6';ctx.fill();ctx.fillStyle='rgba(0,0,0,.08)';
+    for(const [dx,dy,r] of[[-8,-6,6],[9,5,4],[-2,11,3]]){ctx.beginPath();ctx.arc(W*.82+dx,H*.14+dy,r,0,7);ctx.fill()}}
+  for(const [x,y,k] of bg.clouds){const cx=((x+clock*6*k)%(W+400)+W+400)%(W+400)-200;ctx.fillStyle='rgba(255,255,255,.75)';
+    for(const [dx,dy,r] of[[0,0,26],[28,-10,30],[58,0,24],[30,8,22]]){ctx.beginPath();ctx.arc(cx+dx*k,y+dy*k,r*k,0,7);ctx.fill()}}
   for(const [x,y,r] of bg.stars){ctx.globalAlpha=.4+.3*Math.sin(clock*1.5+x);ctx.fillStyle='#fff';ctx.fillRect(x,y,r,r)}ctx.globalAlpha=1;
-  bg.hills.forEach((pts,i)=>{ctx.beginPath();ctx.moveTo(-2000,H);for(const [x,y] of pts)ctx.lineTo(x,y);ctx.lineTo(W+2000,pts[pts.length-1][1]);ctx.lineTo(W+2000,H);ctx.closePath();ctx.fillStyle=i?'#2c2340':'#3a2c4a';ctx.fill()});
+  bg.hills.forEach((pts,i)=>{ctx.beginPath();ctx.moveTo(-2000,H);for(const [x,y] of pts)ctx.lineTo(x,y);ctx.lineTo(W+2000,pts[pts.length-1][1]);ctx.lineTo(W+2000,H);ctx.closePath();ctx.fillStyle=map.hills[i];ctx.fill()});
   // ground beyond the edges continues the edge height
-  ctx.fillStyle='#4a2f1a';ctx.fillRect(-2000,ground[0],2000,H*2);ctx.fillRect(W,ground[W],2000,H*2);ctx.fillStyle='#2d1c10';ctx.fillRect(-2000,H,W+4000,2000);
+  ctx.fillStyle=map.dirt[1];ctx.fillRect(-2000,ground[0],2000,H*2);ctx.fillRect(W,ground[W],2000,H*2);ctx.fillStyle=map.dirt[2];ctx.fillRect(-2000,H,W+4000,2000);
   ctx.drawImage(art,0,0);
   drawWind();
   for(const [id,p] of players)drawTank(id,p);
   for(const s of shells)drawShell(s);
+  if(map.water)drawWater();
   for(const f of fx)drawFx(f);
   for(const m of nums){const a=clamp(1.6-m.t,0,1);if(m.t<0)continue;ctx.globalAlpha=a;ctx.font=`900 ${m.big?30:22}px Barlow,sans-serif`;ctx.textAlign='center';
     ctx.lineWidth=4;ctx.strokeStyle='rgba(0,0,0,.7)';ctx.strokeText(m.v,m.x,m.y-m.t*26);ctx.fillStyle=m.c;ctx.fillText(m.v,m.x,m.y-m.t*26);ctx.globalAlpha=1}
@@ -248,6 +287,13 @@ function render(c){
   if(state==='aim'&&aimLeft<=5&&aimLeft>0){ctx.font='400 90px Bungee,sans-serif';ctx.textAlign='center';ctx.fillStyle='rgba(255,255,255,.85)';ctx.fillText(String(Math.ceil(aimLeft)),W/2,150)}
   if(state==='over'&&result){ctx.font='400 54px Bungee,sans-serif';ctx.textAlign='center';ctx.lineWidth=8;ctx.strokeStyle='rgba(0,0,0,.6)';
     const txt=result.winner?`${result.winner} wins!`:'No winner';ctx.strokeText(txt,W/2,150);ctx.fillStyle=result.color;ctx.fillText(txt,W/2,150)}
+}
+// The sea, drawn over the ground and tanks so flooded craters and sunk tanks look underwater.
+function drawWater(){
+  const y=map.water,wg=ctx.createLinearGradient(0,y,0,H);wg.addColorStop(0,'rgba(40,110,170,.82)');wg.addColorStop(1,'rgba(10,30,70,.95)');
+  ctx.fillStyle=wg;ctx.fillRect(-2000,y,W+4000,H+2000);
+  ctx.strokeStyle='rgba(190,230,255,.55)';ctx.lineWidth=2;ctx.beginPath();
+  for(let x=-200;x<=W+200;x+=8){const yy=y+Math.sin(x/38+clock*1.6)*2.2;x>-200?ctx.lineTo(x,yy):ctx.moveTo(x,yy)}ctx.stroke();
 }
 function drawWind(){
   const x=W/2,y=34;ctx.textAlign='center';ctx.font='800 16px Barlow,sans-serif';ctx.fillStyle='rgba(255,255,255,.75)';
@@ -297,6 +343,9 @@ function drawFx(f){
     ctx.globalAlpha=1-k;ctx.beginPath();ctx.arc(f.x,f.y,r,0,7);ctx.fillStyle='#ffb347';ctx.fill();
     ctx.beginPath();ctx.arc(f.x,f.y,r*.6,0,7);ctx.fillStyle='#fff3c4';ctx.fill();
     ctx.lineWidth=3;ctx.strokeStyle=f.c;ctx.beginPath();ctx.arc(f.x,f.y,f.r*(.6+k*1.2),0,7);ctx.stroke();ctx.globalAlpha=1}
+  else if(f.k==='splash'){const k=f.t;ctx.globalAlpha=Math.max(0,1-k);ctx.fillStyle='#cdeeff';
+    for(let i=-3;i<=3;i++){const h=(26-Math.abs(i)*5)*Math.sin(Math.min(1,k*1.6)*Math.PI);ctx.fillRect(f.x+i*5-1.5,f.y-h,3,h)}
+    ctx.strokeStyle='#cdeeff';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(f.x,f.y,8+k*40,3+k*6,0,0,7);ctx.stroke();ctx.globalAlpha=1}
   else if(f.k==='dirt'){ctx.globalAlpha=1-f.t/f.life;ctx.fillStyle='#6b4528';ctx.fillRect(f.x-2,f.y-2,4,4);ctx.globalAlpha=1}
   else if(f.k==='smoke'){f.x+=f.vx*.016;f.y+=f.vy*.016;ctx.globalAlpha=.35*(1-f.t/f.life);ctx.beginPath();ctx.arc(f.x,f.y,5+f.t*8,0,7);ctx.fillStyle='#777';ctx.fill();ctx.globalAlpha=1}
 }
@@ -320,7 +369,7 @@ function bannerAll(){
   const windTile={l:'Wind',v:wind?`${Math.abs(wind)}`:'Calm',arrow:wind?(wind>0?0:Math.PI):null};
   if(state==='aim')return{title:`Aim! ${secs()}s`,color:'#fff',sub:`${r} of ${n.length} ready · drag back on your phone, then Ready`,stats:[windTile,{l:'Tanks left',v:`${aliveIds().length}`}],meter:aimLeft/T.time};
   if(state==='fly'||state==='settle')return{title:'Fire!',color:'#ffd23f',sub:'Shells in the air…',stats:[windTile,{l:'Tanks left',v:`${aliveIds().length}`}],meter:0};
-  if(state==='intro')return{title:`Round ${roundNo}`,color:'#fff',sub:'Tanks rolling in…',stats:null,meter:0};
+  if(state==='intro')return{title:`Round ${roundNo}`,color:'#fff',sub:`${map.name} · tanks rolling in…${map.water?' Don’t sink!':''}`,stats:null,meter:0};
   if(state==='over'&&result)return{title:result.winner?`${result.winner} wins the round`:'No winner',color:result.color,sub:'',stats:null,meter:0};
   return{title:'',sub:'',color:'',stats:null};
 }
@@ -357,22 +406,22 @@ function newRound(){
   roundNo++;startRound();return true;
 }
 function resetRound(){if(S.phase==='lobby'){regenerate();return false}for(const p of players.values())p.tk.inRound=false;startRound();return true}
-function regenerate(){state='lobby';ground=makeGround();bg=makeBackdrop();artDirty=true;shells=[];fx=[];nums=[];wind=0;placeAll()}
+function regenerate(){state='lobby';newMap();shells=[];fx=[];nums=[];wind=0;placeAll()}
 function toLobby(){regenerate()}
 
 regenerate();
 return{
   words:{start:'Start battle',reset:'Restart round',newRound:'Skip round',resetToast:'Round restarted'},
   layout:'sling',layoutOpts:()=>({}),
-  tunables,setup:SETUP,setTune:(k,v)=>{if(k in T)T[k]=v},
+  tunables,setup:SETUP,setTune:(k,v)=>{if(!(k in T))return;const was=T[k];T[k]=v;if(k==='map'&&was!==v&&state==='lobby')regenerate()},
   W,H,view,render,update,newPlayer,pickNext:()=>null,onInput:()=>{},onCtl,
   teeOff,newRound,resetRound,regenerate,toLobby,
   round:()=>`${roundNo}`,info:()=>state==='lobby'?'Tanks':`Round ${roundNo}/${T.rounds}`,hudLabel:()=>`Round ${roundNo}/${T.rounds}`,
-  barInfo:()=>state==='lobby'?{t:'Tanks',s:'Last tank standing'}:{t:`Round ${roundNo}`,s:`of ${T.rounds}${volley?` · volley ${volley}`:''}`},
+  barInfo:()=>state==='lobby'?{t:'Tanks',s:T.map?map.name:'Random maps'}:{t:`Round ${roundNo}`,s:`of ${T.rounds}${volley?` · volley ${volley}`:''}`},
   chip:p=>{const t=p.tk,w=t.wins?' '+'🏆'.repeat(Math.min(t.wins,5)):'';
     if(S.phase==='lobby')return{text:'ready to roll',done:false};
     return{text:(!t.inRound?'next round':t.alive?`${t.hp}♥${state==='aim'&&t.ready?' ✓':''}`:'K.O.')+w,done:t.inRound&&!t.alive}},
   banner:bannerAll,bannerAll,scores,phoneView,
-  _debug:{get state(){return state},get shells(){return shells},get ground(){return ground},gAt,fire,get wind(){return wind},set wind(v){wind=v},T}
+  _debug:{get state(){return state},get shells(){return shells},get ground(){return ground},gAt,fire,get wind(){return wind},set wind(v){wind=v},T,get map(){return map},MAPS}
 };
 };
