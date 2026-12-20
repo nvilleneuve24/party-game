@@ -29,7 +29,7 @@ const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,
   get mode(){return mode},get turn(){return turn},
   get phase(){return phase},set phase(v){phase=v}};
 // The games in the collection, in the order the lobby's Game picker lists them. The big screen remembers the last one.
-const GAMES=[['golf','Golf'],['tanks','Tanks']].filter(g=>Games[g[0]]);
+const GAMES=[['golf','Golf'],['tanks','Tanks'],['forts','Forts']].filter(g=>Games[g[0]]);
 const mods={};let GAME='',game=null,W=null;
 window._party={get game(){return game},players};   // for the browser tests (and poking around in the console)
 
@@ -190,8 +190,9 @@ function push(){
   if(mode!=='host')return;
   const lead=leaderId(),pv={};
   for(const id of players.keys())if(id!=='local')pv[id]=decorate(game.phoneView(id),id,lead);
-  if(localCtl&&players.has('local')){const lay=game.layout||'swipe';for(const l of [lSwipe,lSling])l.hidden=l.dataset.layout!==lay;
-    if(lay==='sling')localSling.update(game.phoneView('local'));else localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap())}
+  if(localCtl&&players.has('local')){const lay=game.layout||'swipe';for(const l of [lSwipe,lSling,lBuild])l.hidden=l.dataset.layout!==lay;
+    if(lay==='sling')localSling.update(game.phoneView('local'));else if(lay==='build')localBuild.update(game.phoneView('local'),game.sharedMap&&game.sharedMap());
+    else localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap())}
   if(!rr)return;
   rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
     leader:lead,nx:phase==='done'?game.scores().next:'',
@@ -561,6 +562,8 @@ function SlingPad(root,send){
   let ang=45,pow=.6,seq=-1,volley=-1,ready=false,d=0,active=false,view={},drag=null;
   let w='shell',gx=.5,gArm=false,tt=null,tauntK=Math.floor(Math.random()*1e6),lastTaunt=0,wpSig='';
   const ghost=()=>!!(view.sl&&view.sl.ghost);
+  // manual (sl.manual): letting go only sets the aim; the big button fires it (one shot, can't be changed after).
+  const manual=()=>!!(view.sl&&view.sl.manual);
   // The barrel's limits (0 = right, 90 = up): 0–180 on level ground, wider on a slope (the host sends lo/hi).
   const lim=()=>{const sl=view.sl||{};return[Number.isFinite(sl.lo)?sl.lo:0,Number.isFinite(sl.hi)?sl.hi:180]};
   const out=()=>send({ctl:{a:ang,p:+pow.toFixed(3),d,w,ok:ready?volley:0,s:seq,gx:+gx.toFixed(3),gb:gArm?volley:0,tt}});
@@ -570,8 +573,8 @@ function SlingPad(root,send){
   const show=()=>{const sl=view.sl,gh=ghost();q('.sling').hidden=!sl;
     q('.angV').textContent=`${ang}°`;q('.powV').textContent=`${Math.round(pow*100)}%`;
     q('.slRead').hidden=gh;pad.hidden=gh;gpad.hidden=!gh;q('.wpns').hidden=gh||!(sl&&sl.wp);
-    const rb=q('.ready');rb.hidden=!active||gh;rb.textContent=ready?'✓ Ready (tap to change)':w==='shield'?'Ready (shield up)':'Ready to fire';rb.className=ready?'alt ready on':'go ready';
-    for(const b of root.querySelectorAll('.nud button'))b.disabled=!active||w==='shield';
+    const rb=q('.ready');rb.hidden=!active||gh;rb.textContent=manual()?(ready?'Launched!':'🔥 Fire!'):ready?'✓ Ready (tap to change)':w==='shield'?'Ready (shield up)':'Ready to fire';rb.className=ready?'alt ready on':'go ready';
+    for(const b of root.querySelectorAll('.nud button'))b.disabled=!active||w==='shield'||manual()&&ready;
     const dv=q('.drive');dv.hidden=gh||!(sl&&sl.drive);q('.fuel i').style.width=`${Math.round(clamp(+(sl&&sl.fuel)||0,0,1)*100)}%`;
     for(const b of dv.querySelectorAll('button'))b.disabled=!active||!(sl&&sl.fuel>0);
     // weapons
@@ -586,7 +589,7 @@ function SlingPad(root,send){
     const gb=q('.gdrop'),cd=sl&&sl.gcd>0,off=sl&&sl.gon===false;gb.hidden=!gh;
     gb.disabled=!active||cd||off;gb.textContent=off?'Ghost bombs are off':cd?'Bomb recharging… next volley':gArm?'✓ Bomb armed (tap to cancel)':'Drop bomb here';
     gb.className=gArm&&!cd?'alt gdrop ready on':'go gdrop';
-    pad.classList.toggle('off',!active||w==='shield');gpad.classList.toggle('off',!active);
+    pad.classList.toggle('off',!active||w==='shield'||manual()&&ready);gpad.classList.toggle('off',!active);
     for(const b of root.querySelectorAll('.taunts button'))b.disabled=!sl;
     if(gh)drawGhost();else draw()};
   // Arrow in the shot direction, coloured by power.
@@ -628,12 +631,13 @@ function SlingPad(root,send){
     if(deg<lo&&deg+360<=hi)deg+=360;
     if(deg<lo||deg>hi){const dist=a=>Math.abs(((deg-a)%360+540)%360-180);deg=dist(lo)<=dist(hi)?lo:hi}   // outside the limits: the nearer end
     ang=Math.round(deg);pow=clamp(len/fullPx(),.05,1);pow=Math.round(pow*100)/100;return len}
-  pad.addEventListener('pointerdown',e=>{if(!active||w==='shield')return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
+  pad.addEventListener('pointerdown',e=>{if(!active||w==='shield'||manual()&&ready)return;pad.setPointerCapture(e.pointerId);const r=pad.getBoundingClientRect();
     drag={o:{x:e.clientX-r.left,y:e.clientY-r.top},f:null,len:0};q('.hint').textContent='';e.preventDefault();draw()});
   pad.addEventListener('pointermove',e=>{if(!drag)return;const r=pad.getBoundingClientRect();drag.f={x:e.clientX-r.left,y:e.clientY-r.top};
     drag.len=Math.hypot(drag.f.x-drag.o.x,drag.f.y-drag.o.y);if(drag.len>12){fromDrag(drag.o,drag.f);out()}show()});
   pad.addEventListener('pointerup',()=>{if(!drag)return;const ok=drag.len>12;drag=null;
-    if(ok){ready=true;out();q('.feed').textContent='Locked in! Drag again to change it.';try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}}
+    if(ok&&manual()){out();q('.feed').textContent='Aim set. Tap Fire! when you’re happy (or drag again).'}
+    else if(ok){ready=true;out();q('.feed').textContent='Locked in! Drag again to change it.';try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}}
     else q('.feed').textContent='Drag back further, then let go.';show()});
   pad.addEventListener('pointercancel',()=>{drag=null;draw()});
   // ghost: touch or drag along the mini-map to move
@@ -652,7 +656,9 @@ function SlingPad(root,send){
   const drv=(btn,dir)=>{btn.addEventListener('pointerdown',e=>{if(btn.disabled)return;e.preventDefault();btn.setPointerCapture(e.pointerId);d=dir;out()});
     ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>btn.addEventListener(ev,()=>{if(d===dir){d=0;out()}}))};
   drv(q('.dL'),-1);drv(q('.dR'),1);
-  q('.ready').onclick=()=>{if(!active)return;ready=!ready;out();q('.feed').textContent=ready?'Ready! You can still change your shot.':'Not ready. Aim, then tap Ready.';show()};
+  q('.ready').onclick=()=>{if(!active)return;
+    if(manual()){if(ready)return;ready=true;out();q('.feed').textContent='Launched!';try{navigator.vibrate&&navigator.vibrate(30)}catch(e){}show();return}
+    ready=!ready;out();q('.feed').textContent=ready?'Ready! You can still change your shot.':'Not ready. Aim, then tap Ready.';show()};
   q('.gdrop').onclick=()=>{if(!active)return;gArm=!gArm;out();q('.feed').textContent=gArm?'Your bomb drops when the volley fires.':'';show()};
   for(const b of root.querySelectorAll('.taunts button'))b.onclick=()=>{const now=Date.now();if(now-lastTaunt<1600||!view.sl)return;lastTaunt=now;
     tt=[+b.dataset.i,++tauntK];out();b.classList.add('sent');setTimeout(()=>b.classList.remove('sent'),400)};
@@ -672,19 +678,183 @@ function SlingPad(root,send){
     if(active&&!was){try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}}
     if(!active&&d){d=0;out()}
     if(!active){drag=null;gdrag=false}
-    q('.hint').textContent=ghost()?(active?'Drag to move your ghost':'Ghost: wait for the next volley'):active?(ready||w==='shield'?'':'Drag back to aim · let go to lock in'):sl?'Wait for the next volley':'';
+    q('.hint').textContent=ghost()?(active?'Drag to move your ghost':'Ghost: wait for the next volley'):active?(ready||w==='shield'?'':manual()?'Drag back to aim · then tap Fire!':'Drag back to aim · let go to lock in'):sl&&sl.hint!=null?String(sl.hint):sl?'Wait for the next volley':'';
     gpad.querySelector('.hint').textContent=q('.hint').textContent;
     if(!active&&!sl)q('.feed').textContent='';
     show();
   }
   return{update};
 }
+/* ---------- control layout: build pad (forts) ----------
+   A side-view building grid. Shared from the host (st.map): {k:'build', seq, C, R (grid size in cells),
+   types:[[w,h,shape 'rect'|'tri'|'man', sup = things can rest on top]], bp:[pieces per side: [id,type,c,r,owner slot]], pc:{slot: colour}}.
+   Per phone (view.bd): {seq, team, me (my slot), dir (+1 = enemy to the right), done, ack, note:{k,t}, tray:[[kind,label,count,[type,…]]]}.
+   One finger: drag a piece around (on a touch screen it floats just above your finger) and it drops onto whatever is
+   below it; let go to place it, or drag off the grid to cancel. Two fingers: pinch to zoom, drag to pan
+   (mouse: the wheel zooms, right- or middle-drag pans). "Take back" tool: tap one of your own pieces.
+   The pad only checks the simple rules for its green/red preview (inside the area, no overlap, something flat
+   underneath); the host decides and sends a note when it refuses. Changes go out as numbered ops and are resent until
+   the host acknowledges them (bd.ack), because only a phone's latest message gets through. */
+function BuildPad(root,send){
+  root.innerHTML=`<div class="bpad">
+    <div class="bpView"><canvas></canvas><div class="bpZoom"><button class="alt zIn" aria-label="Zoom in">+</button><button class="alt zOut" aria-label="Zoom out">−</button><button class="alt zFit">Fit</button></div><div class="hint"></div></div>
+    <div class="bpTray"></div>
+    <div class="bpTools"><button class="alt bpRot">⟲ Turn</button><button class="alt bpDel">✋ Take back</button><button class="go bpDone">Done</button></div>
+    <p class="feed"></p></div>`;
+  const q=s=>root.querySelector(s),box=q('.bpView'),cv=box.querySelector('canvas'),g=cv.getContext('2d'),trayBox=q('.bpTray');
+  let view={},bd=null,map=null,seq=-1,ops=[],opN=0,lastSend=0,sel='',rot=0,tool='place',noteK=-1,active=false,traySig='',mapSig='';
+  const vw={z:0,ox:0,oy:0,fitZ:1,fit:true};
+  let pts=new Map(),mode=null,ghost=null,delT=null,pin=null;
+  const types=()=>map&&map.types||[];
+  const kind=()=>bd&&bd.tray.find(x=>x[0]===sel);
+  const pendingOf=k=>ops.filter(o=>o.k==='place'&&types()[o.t]&&kind2(o.t)===k).length;
+  const kind2=t=>{const x=bd&&bd.tray.find(k=>k[3].includes(t));return x?x[0]:''};
+  const left=x=>x[2]-pendingOf(x[0])+ops.filter(o=>o.k==='remove'&&o.kind===x[0]).length;
+  const isDone=()=>{for(let i=ops.length-1;i>=0;i--)if(ops[i].k==='done')return ops[i].v;return!!(bd&&bd.done)};
+  // Pieces as shown: the host's list, minus my pending removals, plus my pending placements.
+  function shown(){
+    if(!map||!bd)return[];const rm=new Set(ops.filter(o=>o.k==='remove').map(o=>o.id));
+    const list=((map.bp||[])[bd.team]||[]).filter(p=>!rm.has(p[0])).map(p=>({id:p[0],t:p[1],c:p[2],r:p[3],s:p[4]}));
+    for(const o of ops)if(o.k==='place')list.push({id:-o.n,t:o.t,c:o.c,r:o.r,s:bd.me,pend:true});return list}
+  function occ(list){const C=map.C,R=map.R,a=new Float64Array(C*R),byId=new Map();
+    for(const p of list){byId.set(p.id,p);const ty=types()[p.t];if(!ty)continue;
+      for(let dc=0;dc<ty[0];dc++)for(let dr=0;dr<ty[1];dr++){const c=p.c+dc,r=p.r+dr;if(c>=0&&r>=0&&c<C&&r<R)a[r*C+c]=p.id}}return{a,byId}}
+  function fits(o,t,c,r){const ty=types()[t];if(!ty||c<0||r<0||c+ty[0]>map.C||r+ty[1]>map.R)return false;
+    for(let dc=0;dc<ty[0];dc++)for(let dr=0;dr<ty[1];dr++)if(o.a[(r+dr)*map.C+c+dc])return false;return true}
+  function sup(o,t,c,r){if(r===0)return true;const ty=types()[t];
+    for(let dc=0;dc<ty[0];dc++){const id=o.a[(r-1)*map.C+c+dc];if(id){const p=o.byId.get(id),pt=p&&types()[p.t];if(pt&&pt[3])return true}}return false}
+  // Where a piece held at (c,r) ends up: nudged up out of anything it overlaps, then dropped onto something flat.
+  function land(o,t,c,r){const ty=types()[t];c=clamp(c,0,map.C-ty[0]);r=clamp(r,0,map.R-ty[1]);
+    let k=0;while(!fits(o,t,c,r)&&k<6&&r+1<=map.R-ty[1]){r++;k++}
+    if(!fits(o,t,c,r))return{c,r,ok:false,why:'Something’s already there.'};
+    while(r>0&&!sup(o,t,c,r)&&fits(o,t,c,r-1))r--;
+    const ok=sup(o,t,c,r);return{c,r,ok,why:ok?'':'It needs something flat underneath it.'}}
+  // view: z = pixels per cell; (ox, oy) = screen position of the grid's bottom-left corner.
+  // FLOOR px of floor always stay visible under the grid: on a touch screen the piece floats above your finger,
+  // so to put something on the bottom row your finger has to be down there.
+  const FLOOR=58,maxZ=()=>Math.max(vw.fitZ*5,48);
+  function fitView(){const r=box.getBoundingClientRect();if(!map||!r.width)return;const z=Math.min((r.width-16)/map.C,(r.height-14-FLOOR)/map.R);
+    vw.fitZ=z;vw.z=z;vw.ox=(r.width-map.C*z)/2;vw.oy=(r.height-FLOOR+map.R*z)/2+4;vw.fit=true}
+  function clampView(){const r=box.getBoundingClientRect(),gw=map.C*vw.z,gh=map.R*vw.z;
+    vw.ox=gw<=r.width?(r.width-gw)/2:clamp(vw.ox,r.width-gw-30,30);vw.oy=gh+FLOOR<=r.height?(r.height-FLOOR+gh)/2+4:clamp(vw.oy,r.height-FLOOR,gh+30)}
+  function zoomAt(f,sx,sy){if(!map)return;const z=clamp(vw.z*f,vw.fitZ,maxZ()),wx=(sx-vw.ox)/vw.z,wy=(vw.oy-sy)/vw.z;
+    vw.z=z;vw.ox=sx-wx*z;vw.oy=sy+wy*z;vw.fit=z<=vw.fitZ+1e-6;clampView();draw()}
+  const toCell=(sx,sy)=>({x:(sx-vw.ox)/vw.z,y:(vw.oy-sy)/vw.z});
+  const loc=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top,in:e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom}};
+  function pieceAt(p){const c=toCell(p.x,p.y),cc=Math.floor(c.x),rr=Math.floor(c.y);
+    return shown().find(pc=>{const ty=types()[pc.t];return ty&&cc>=pc.c&&cc<pc.c+ty[0]&&rr>=pc.r&&rr<pc.r+ty[1]})||null}
+  function moveGhost(p,ptype){
+    const k=kind();if(!k||left(k)<=0){ghost=null;feed(k?`No ${k[1].toLowerCase()}s left. Pick another piece.`:'Pick a piece below.');draw();return}
+    const t=k[3][rot%k[3].length],ty=types()[t];if(!ty)return;const lift=ptype==='touch'?ty[1]*vw.z/2+34:0;
+    const c=toCell(p.x,p.y-lift),s=land(occ(shown()),t,Math.round(c.x-ty[0]/2),Math.round(c.y-ty[1]/2));
+    ghost={t,...s,fx:p.x,fy:p.y,lift,inside:p.in};draw()}
+  cv.addEventListener('pointerdown',e=>{if(!map||!bd)return;e.preventDefault();try{cv.setPointerCapture(e.pointerId)}catch(_){}const p=loc(e);pts.set(e.pointerId,{...p,type:e.pointerType});
+    if(pts.size===2){ghost=null;delT=null;const [a,b]=[...pts.values()];mode='pinch';pin={d:Math.hypot(a.x-b.x,a.y-b.y)||1,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,z:vw.z,ox:vw.ox,oy:vw.oy};draw();return}
+    if(pts.size>2)return;
+    if(e.pointerType==='mouse'&&e.button!==0||!active){mode='pan';pin={x:p.x,y:p.y,ox:vw.ox,oy:vw.oy};return}
+    if(tool==='del'){mode='del';delT=pieceAt(p);draw();return}
+    mode='place';q('.hint').textContent='';moveGhost(p,e.pointerType)});
+  cv.addEventListener('pointermove',e=>{const pp=pts.get(e.pointerId);if(!pp)return;const p=loc(e);Object.assign(pp,p);
+    if(mode==='pinch'&&pts.size>=2){const [a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;
+      const z=clamp(pin.z*d/pin.d,vw.fitZ,maxZ()),wx=(pin.mx-pin.ox)/pin.z,wy=(pin.oy-pin.my)/pin.z;vw.z=z;vw.ox=mx-wx*z;vw.oy=my+wy*z;vw.fit=false;clampView();draw()}
+    else if(mode==='pan'){vw.ox=pin.ox+p.x-pin.x;vw.oy=pin.oy+p.y-pin.y;vw.fit=false;clampView();draw()}
+    else if(mode==='place')moveGhost(p,pp.type);
+    else if(mode==='del'){const t=pieceAt(p);if(delT&&(!t||t.id!==delT.id))delT=null;draw()}});
+  function up(e,cancel){const pp=pts.get(e.pointerId);if(!pp)return;pts.delete(e.pointerId);
+    if(mode==='place'&&!cancel&&ghost){
+      if(!pp.in)feed('Cancelled.');else if(ghost.ok){queue({k:'place',t:ghost.t,c:ghost.c,r:ghost.r});feed('')}else feed(ghost.why||'Can’t go there.',true)}
+    if(mode==='del'&&!cancel&&delT){if(delT.pend)feed('Wait a moment, that one is still being placed.');else if(delT.s!==bd.me)feed('That’s a teammate’s piece. You can only take back your own.',true);
+      else{queue({k:'remove',id:delT.id,kind:kind2(delT.t)});feed('')}}
+    if(mode==='pinch'&&pts.size)mode='wait';
+    if(!pts.size){mode=null;ghost=null;delT=null}
+    draw()}
+  cv.addEventListener('pointerup',e=>up(e,false));cv.addEventListener('pointercancel',e=>up(e,true));
+  cv.addEventListener('wheel',e=>{e.preventDefault();const p=loc(e);zoomAt(Math.exp(-e.deltaY*.0015),p.x,p.y)},{passive:false});
+  cv.addEventListener('contextmenu',e=>e.preventDefault());
+  box.addEventListener('gesturestart',e=>e.preventDefault());   // iPhone: don't zoom the whole page
+  const zc=f=>{const r=box.getBoundingClientRect();zoomAt(f,r.width/2,r.height/2)};
+  q('.zIn').onclick=()=>zc(1.5);q('.zOut').onclick=()=>zc(1/1.5);q('.zFit').onclick=()=>{fitView();draw()};
+  q('.bpRot').onclick=()=>{const k=kind();if(!k||k[3].length<2)return;rot=(rot+1)%k[3].length;tool='place';ui()};
+  q('.bpDel').onclick=()=>{tool=tool==='del'?'place':'del';ui()};
+  q('.bpDone').onclick=()=>{if(!active)return;queue({k:'done',v:!isDone()});ui()};
+  function feed(t,warn){const f=q('.feed');f.textContent=t||'';f.classList.toggle('warn',!!warn)}
+  function queue(op){op.n=++opN;ops.push(op);flush();ui()}
+  function flush(){if(!ops.length||!bd)return;lastSend=Date.now();send({input:{id:uid(),kind:'ops',b:seq,ops:ops.map(o=>({...o}))}})}
+  setInterval(()=>{if(ops.length&&Date.now()-lastSend>1200)flush()},600);   // resend anything the host hasn't confirmed yet
+  // Little pictures of each piece for the tray buttons (SVG shapes, nothing from the network becomes HTML).
+  function icon(k,turned){const NS='http://www.w3.org/2000/svg',s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 40 40');s.setAttribute('aria-hidden','true');
+    const add=(tag,a)=>{const e=document.createElementNS(NS,tag);for(const n in a)e.setAttribute(n,a[n]);s.appendChild(e)};
+    const R=turned?{transform:'rotate(90 20 20)'}:{};
+    if(k==='cube')add('rect',{x:10,y:10,width:20,height:20,rx:2,fill:'#d9a566',stroke:'#5a3a1a','stroke-width':2});
+    else if(k==='brick')add('rect',{x:3,y:13,width:34,height:15,rx:2,fill:'#c48a4e',stroke:'#5a3a1a','stroke-width':2,...R});
+    else if(k==='plank')add('rect',{x:1,y:17,width:38,height:6,rx:1.5,fill:'#dcb27a',stroke:'#5a3a1a','stroke-width':2,...R});
+    else if(k==='roof')add('path',{d:'M4 30 L36 30 L20 12 Z',fill:'#d24b3e',stroke:'#5a1a1a','stroke-width':2});
+    else{add('circle',{cx:20,cy:10,r:5,fill:'#6fae4c'});add('rect',{x:14,y:16,width:12,height:13,rx:2,fill:'#6fae4c'});add('rect',{x:11,y:30,width:18,height:4,fill:'#2c5a1c'})}
+    return s}
+  function ui(){
+    const tray=bd?bd.tray:[],sig=tray.map(x=>x[0]).join()+'|'+rot+sel;
+    // Start on the first piece you have. When one runs out it stays picked (and says so), so you never place a piece you didn't choose.
+    if(bd&&(!sel||!tray.some(x=>x[0]===sel))){const nx=tray.find(x=>left(x)>0)||tray[0];if(nx){sel=nx[0];rot=0}}
+    if(sig!==traySig){traySig=tray.map(x=>x[0]).join()+'|'+rot+sel;trayBox.textContent='';
+      for(const x of tray){const b=document.createElement('button');b.className='alt';b.dataset.k=x[0];
+        const nm=document.createElement('span');nm.textContent=x[1];const ct=document.createElement('small');b.append(icon(x[0],x[0]===sel&&rot===1),nm,ct);
+        b.onclick=()=>{if(sel===x[0]&&tool==='place'&&x[3].length>1)rot=(rot+1)%x[3].length;else{sel=x[0];rot=0}tool='place';ui()};trayBox.appendChild(b)}}
+    for(const b of trayBox.querySelectorAll('button')){const x=tray.find(t=>t[0]===b.dataset.k);if(!x)continue;const n=left(x);
+      b.querySelector('small').textContent=`×${n}`;b.disabled=!active;b.classList.toggle('on',tool==='place'&&sel===x[0]);b.classList.toggle('empty',n<=0)}
+    const k=kind(),rb=q('.bpRot');rb.disabled=!active||!k||k[3].length<2||tool!=='place';
+    const db=q('.bpDel');db.disabled=!active;db.classList.toggle('on',tool==='del');
+    const dn=q('.bpDone'),d=isDone();dn.disabled=!active;dn.textContent=d?'✓ Done':'Done';dn.className=d?'alt bpDone on':'go bpDone';
+    const mineN=shown().filter(p=>p.s===(bd&&bd.me)).length;
+    q('.hint').textContent=!active?'':tool==='del'?'Tap one of your pieces to take it back':mineN?'':'Drag a piece onto the grid · pinch to zoom';
+    draw()}
+  function draw(){
+    const r=box.getBoundingClientRect(),d=Math.min(2,devicePixelRatio||1);if(!r.width||!r.height)return;
+    if(cv.width!==Math.round(r.width*d)||cv.height!==Math.round(r.height*d)){cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d)}
+    g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,r.width,r.height);if(!map||!bd)return;
+    if(!vw.z||vw.fit)fitView();
+    const z=vw.z,C=map.C,R=map.R,X=c=>vw.ox+c*z,Y=rr=>vw.oy-rr*z;
+    g.fillStyle='#2a3552';g.fillRect(X(0),Y(R),C*z,R*z);
+    g.fillStyle='#6b4528';g.fillRect(0,Y(0),r.width,r.height);g.fillStyle='#8a5a32';g.fillRect(X(0),Y(0),C*z,r.height);g.fillStyle='#b07a45';g.fillRect(0,Y(0),r.width,3);
+    g.lineWidth=1;g.strokeStyle='rgba(255,255,255,.06)';g.beginPath();
+    for(let c=0;c<=C;c++){g.moveTo(X(c),Y(0));g.lineTo(X(c),Y(R))}for(let rr=0;rr<=R;rr++){g.moveTo(X(0),Y(rr));g.lineTo(X(C),Y(rr))}g.stroke();
+    g.strokeStyle='rgba(255,255,255,.15)';g.beginPath();
+    for(let c=0;c<=C;c+=2){g.moveTo(X(c),Y(0));g.lineTo(X(c),Y(R))}for(let rr=0;rr<=R;rr+=2){g.moveTo(X(0),Y(rr));g.lineTo(X(C),Y(rr))}g.stroke();
+    const pcCol=s=>(map.pc||{})[s]||'#999';
+    for(const p of shown()){const ty=types()[p.t];if(!ty)continue;const x=X(p.c),y=Y(p.r+ty[1]),w=ty[0]*z,h=ty[1]*z,own=p.s===bd.me;
+      g.globalAlpha=p.pend?.55:own?1:.8;g.lineWidth=Math.max(1.5,z*.16);g.strokeStyle=pcCol(p.s);
+      if(ty[2]==='man'){const cx=x+w/2;g.fillStyle='#6fae4c';g.beginPath();g.arc(cx,y+h*.17,w*.3,0,7);g.fill();g.fillRect(cx-w*.3,y+h*.3,w*.6,h*.5);g.fillStyle=pcCol(p.s);g.fillRect(x+w*.05,y+h*.84,w*.9,h*.16)}
+      else if(ty[2]==='tri'){g.beginPath();g.moveTo(x,y+h);g.lineTo(x+w,y+h);g.lineTo(x+w/2,y);g.closePath();g.fillStyle='#c9604a';g.fill();g.stroke()}
+      else{g.fillStyle=own?'#d9a566':'#b98d5c';g.fillRect(x,y,w,h);const i=g.lineWidth/2;g.strokeRect(x+i,y+i,w-2*i,h-2*i)}
+      g.globalAlpha=1}
+    if(delT){const ty=types()[delT.t];if(ty){const x=X(delT.c),y=Y(delT.r+ty[1]),w=ty[0]*z,h=ty[1]*z;g.strokeStyle='#ff4338';g.lineWidth=3;g.strokeRect(x,y,w,h);
+      g.beginPath();g.moveTo(x+4,y+4);g.lineTo(x+w-4,y+h-4);g.moveTo(x+w-4,y+4);g.lineTo(x+4,y+h-4);g.stroke()}}
+    if(ghost){const ty=types()[ghost.t],x=X(ghost.c),y=Y(ghost.r+ty[1]),w=ty[0]*z,h=ty[1]*z,ok=ghost.ok&&ghost.inside;
+      g.globalAlpha=ghost.inside?1:.35;g.fillStyle=ok?'rgba(143,227,107,.5)':'rgba(255,67,56,.45)';g.strokeStyle=ok?'#8fe36b':'#ff4338';g.lineWidth=2.5;
+      if(ty[2]==='tri'){g.beginPath();g.moveTo(x,y+h);g.lineTo(x+w,y+h);g.lineTo(x+w/2,y);g.closePath();g.fill();g.stroke()}else{g.fillRect(x,y,w,h);g.strokeRect(x,y,w,h)}
+      if(ghost.lift){g.setLineDash([4,5]);g.strokeStyle='rgba(255,255,255,.5)';g.lineWidth=1.5;g.beginPath();g.moveTo(ghost.fx,ghost.fy);g.lineTo(x+w/2,y+h);g.stroke();g.setLineDash([])}
+      g.globalAlpha=1}
+    g.font='800 14px Barlow,sans-serif';g.fillStyle='rgba(255,138,128,.95)';g.textAlign=bd.dir>0?'right':'left';g.fillText(bd.dir>0?'Enemy this way →':'← Enemy this way',bd.dir>0?r.width-10:10,r.height-8);
+  }
+  new ResizeObserver(()=>{if(map){if(vw.fit)fitView();else clampView()}draw()}).observe(box);
+  function update(v,sh){
+    view=v||{};const nb=view.bd||null;map=sh&&sh.k==='build'?sh:null;
+    if(nb&&nb.seq!==seq){seq=nb.seq;ops=[];opN=nb.ack||0;vw.fit=true;tool='place';rot=0;sel='';noteK=nb.note?nb.note.k:-1;feed('')}
+    bd=nb;active=!!(view.a&&bd&&map);
+    const ms=map?map.C+'x'+map.R:'';if(ms!==mapSig){mapSig=ms;vw.fit=true}
+    if(bd){ops=ops.filter(o=>o.n>bd.ack);
+      if(bd.note&&bd.note.k!==noteK){noteK=bd.note.k;feed(bd.note.t,true);try{navigator.vibrate&&navigator.vibrate(60)}catch(e){}}}
+    if(!active){pts.clear();mode=null;ghost=null;delT=null}
+    ui();
+  }
+  return{update};
+}
 // The on-screen player ("Couch") uses the same controllers, wired straight into the game.
-const lpad=$('#lpad'),lSwipe=document.createElement('div'),lSling=document.createElement('div');
-lSwipe.className=lSling.className='layout';lSwipe.dataset.layout='swipe';lSling.dataset.layout='sling';lpad.append(lSwipe,lSling);
+const lpad=$('#lpad'),lSwipe=document.createElement('div'),lSling=document.createElement('div'),lBuild=document.createElement('div');
+lSwipe.className=lSling.className=lBuild.className='layout';lSwipe.dataset.layout='swipe';lSling.dataset.layout='sling';lBuild.dataset.layout='build';lpad.append(lSwipe,lSling,lBuild);
 const localCtl=Controller(lSwipe,m=>{const p=players.get('local');if(!p)return;
   if(typeof m.aim==='number')p.aim=m.aim;if(m.input)handleInput('local',m.input);push()},{me:()=>'local'});
 const localSling=SlingPad(lSling,m=>{if(m.ctl&&players.has('local')&&game.onCtl)game.onCtl('local',m.ctl)});
+const localBuild=BuildPad(lBuild,m=>{if(m.input&&players.has('local'))handleInput('local',m.input)});
 
 function watchConn(el){
   let t;const show=ok=>{clearTimeout(t);if(ok){if(/Not connected|Reconnecting/.test(el.textContent))el.textContent=''}else t=setTimeout(()=>{el.textContent='Not connected to the game server yet…'},2500)};
@@ -700,6 +870,7 @@ const pctl=Controller($('#pctl'),m=>{if(!rr)return;
   if(m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='Swing didn’t send. Try again.'});
 },{phone:true,me:()=>pid,local:w=>{if(w==='cards')setHand(true)}});
 const psl=SlingPad($('#psl'),m=>{if(rr&&m.ctl)rr.presence({ctl:m.ctl}).catch(()=>{})});
+const pbd=BuildPad($('#pbd'),m=>{if(rr&&m.input)rr.presence({input:m.input}).catch(()=>{$('#pnet').textContent='That didn’t send. Trying again…'})});
 const sendCmd=(c,extra)=>rr&&rr.presence({cmd:{id:uid(),c,...extra}}).catch(()=>{});
 function phoneRender(){
   if(!rr)return;const pe=rr.peers();
@@ -716,7 +887,7 @@ function phoneRender(){
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · Code ${code}`;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  if(st.lay==='sling')psl.update(v);else pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
+  if(st.lay==='sling')psl.update(v);else if(st.lay==='build')pbd.update(v,st.map);else pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
   // ★ Host controls
   const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));

@@ -3,11 +3,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pocket Tee</title>
 <!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
-<meta name="app-v" content="22">
+<meta name="app-v" content="23">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="style.css?v=23">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
@@ -90,6 +90,7 @@
   <!-- Phone control layouts. The host says which one to show; games reuse these. -->
   <div class="layout" data-layout="swipe" id="pctl"></div>
   <div class="layout" data-layout="sling" id="psl" hidden></div>
+  <div class="layout" data-layout="build" id="pbd" hidden></div>
   <p class="note" id="pnet" style="text-align:center"></p>
 </section>
 
@@ -134,9 +135,11 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js?v=22"></script>
-<script src="js/sfx.js?v=22"></script>
-<script src="js/games/golf.js?v=22"></script>
-<script src="js/games/tanks.js?v=22"></script>
-<script src="js/party.js?v=22"></script>
+<script src="js/net.js?v=23"></script>
+<script src="js/sfx.js?v=23"></script>
+<script src="js/games/golf.js?v=23"></script>
+<script src="js/games/tanks.js?v=23"></script>
+<script src="js/lib/planck.min.js?v=23"></script>
+<script src="js/games/forts.js?v=23"></script>
+<script src="js/party.js?v=23"></script>
 </body></html>

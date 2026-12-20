@@ -259,3 +259,26 @@ input[type=range]{min-height:28px;padding:0;border:0;background:none;accent-colo
 .taunts button.sent{box-shadow:inset 0 0 0 2px #8fe36b}
 .sling .feed:empty{display:none}
 #lpad .wpns button{min-height:36px;font-size:12px;padding:2px 7px}#lpad .taunts{display:none}#lpad .gpad{min-height:120px}
+/* build pad (forts): grid + piece tray + tools */
+.bpad{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0;width:100%}
+.bpView{position:relative;flex:1;min-height:220px;border-radius:18px;overflow:hidden;touch-action:none;background:#141a2b;box-shadow:inset 0 0 0 3px rgba(255,255,255,.1)}
+.bpView canvas{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;touch-action:none}
+.bpView .hint{position:absolute;left:0;right:0;top:10px;text-align:center;font-weight:800;color:rgba(255,255,255,.85);pointer-events:none;padding:0 70px 0 10px;font-size:14px}
+.bpZoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px;z-index:2}
+.bpZoom button{min-height:38px;width:42px;padding:0;font-size:20px;background:rgba(12,14,11,.75)}
+.bpZoom .zFit{font-size:13px}
+.bpTray{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:none;padding-bottom:2px}
+.bpTray::-webkit-scrollbar{display:none}
+.bpTray button{flex:none;min-height:62px;min-width:64px;padding:4px 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.05;font-size:13px;gap:1px}
+.bpTray button svg{width:28px;height:28px}
+.bpTray button small{font-size:12px;font-weight:800;color:var(--dim)}
+.bpTray button.on{box-shadow:inset 0 0 0 3px #ffd23f;color:#ffd23f}
+.bpTray button.on small{color:#ffd23f}
+.bpTray button.empty{opacity:.4}
+.bpTools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.bpTools button{min-height:46px;padding:0 6px;font-size:15px}
+.bpTools .bpDel.on{box-shadow:inset 0 0 0 3px #ff4338;color:#ff8a80}
+.bpTools .bpDone.on{color:#8fe36b;box-shadow:inset 0 0 0 2px #8fe36b}
+.bpad .feed{margin:0;height:2.5em;line-height:1.25em;overflow:hidden;font-weight:700;color:var(--dim);font-size:14px;text-align:center;flex:none}
+.bpad .feed.warn{color:#ff8a80}
+#lpad .bpView{min-height:150px}#lpad .bpTray button{min-height:48px;min-width:50px;font-size:11px}#lpad .bpTray button svg{width:20px;height:20px}#lpad .bpTools button{min-height:36px;font-size:12px}
