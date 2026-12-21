@@ -1,6 +1,6 @@
-# Top Shelf (was Pocket Tee) — project context for Claude Code
+# Game Closet (was Pocket Tee) — project context for Claude Code
 
-Top Shelf is a Jackbox-style party game collection: one big screen (laptop/TV) shows the game, and every player's phone is the controller, joined in a mobile browser with a 4-letter room code. No app install for players. Golf is game 1; the plan is a collection of mini-games (tanks is game 2, forts is game 3).
+Game Closet is a Jackbox-style party game collection: one big screen (laptop/TV) shows the game, and every player's phone is the controller, joined in a mobile browser with a 4-letter room code. No app install for players. Golf is game 1; the plan is a collection of mini-games (tanks is game 2, forts is game 3).
 
 Owner: Nolan — self-taught developer (mainly SwiftUI), minimal web experience. Explain changes in plain language, keep him testing on real devices, and prefer small, playable steps.
 
@@ -111,13 +111,13 @@ Nolan's idea (from building block castles with army men as a kid): each side bui
 - **Slingshot `manual` mode** (`sl.manual`, used by Forts): letting go only sets the aim; the big button reads 🔥 Fire! and fires once. `sl.hint` overrides the pad's waiting text. Tanks is unchanged (no `manual`).
 - Tests (scratchpad, browser via `e2e/` with `mock-supabase.js`): `forts-e2e.mjs` (2 phones build → reveal → 3 shots), `forts-phone.mjs` (phone-size touch placement, sealed-soldier refusal, take-back rules, vs robot fort), `regress.mjs` (golf / tanks / forts with the on-screen Couch player).
 
-## Top Shelf: name, title screen and the shelf (2026-12-21)
-Nolan picked the name **Top Shelf** and the "game closet" theme from 4 directions (Rumpus Room / Top Shelf / All Thumbs / Party Line; concept board artifact https://claude.ai/artifact/R4WU6wTg75tu5cjupMyQn9). Every game is a board-game box on a shelf. Not yet checked for trademarks; a quick web search found no party game with that name.
+## Game Closet: name, title screen and the shelf (2026-12-21)
+Nolan picked the game-closet theme from 4 directions (Rumpus Room / Top Shelf / All Thumbs / Party Line; concept board artifact https://claude.ai/artifact/R4WU6wTg75tu5cjupMyQn9), first named it **Top Shelf** (v24), then renamed it **Game Closet** the same day (v25). Every game is a board-game box on a shelf. Not yet checked for trademarks; a quick web search found no party game with that name.
 - **Look** (header of `style.css`): dark walnut closet, mustard lid (`--gold`) with tomato print (`--red`) and dark-brown ink (`--box-ink`), cream text. Alfa Slab One (`--slab`) for titles/headings/codes, Barlow for text; Bungee is still loaded for in-game numbers and the games' canvas text. Games' own art is unchanged.
-- **Title screen** (`#start`): a box lid on a shelf with the games' boxes stacked on it (`#pile`, built from `GAMES` at boot). Host / Join buttons are on the lid.
+- **Title screen** (`#start`, Nolan's idea): a closet doorway. On load the door (`.door`, "Game Closet" plaque) unlatches and swings open toward you (CSS `doorOpen`, ~1.5 s, hinged left, ends at −112° so it's out of the way; the plaque is hidden on the door's back), the light inside comes on, and every game's box appears face out on the shelf (`#pile`, built from `GAMES` at boot). Below it, the title box (`.lidcard`) with Host / Join. The door never takes clicks, so the buttons work during the animation. Reduced-motion: no door. Frames test: scratchpad `e2e/door.mjs`.
 - **Flow (Nolan: one room all night):** Host → **shelf** (shell phase `'shelf'`) → pick a box → that game's lobby (settings) → play → "Back to the shelf" (☰ Menu on big screen and ★ Host phone, lobby button, "Pick another game" on the final scores, phone `#pBack` in lobby/scores). Players join on the shelf and stay; leaving a game resets it (`game.toLobby()`/`regenerate()`). Lobby drop (20 s away) applies on the shelf too.
 - **Big-screen shelf** (`#shelf`, `drawShelf()`): join code + URL, players, boxes standing on a plank. Click a spine = pull it out (lid shows icon, players, length, blurb from `BOXES` in party.js); click again / "Open the box" = `openGame(i)` → `useGame` + `toLobby`. Arrow keys + Enter work (TV remotes). Two dashed "Coming soon" slots (hidden on narrow screens). Top bar, bottom bar and the Couch pad are hidden on the shelf (`body.onShelf`).
-- **Phone shelf** (`#pShelf`, `fillShelf()`): the boxes as a list; everyone sees which one is pulled out (`st.shelf`), only the ★ Host can tap (cmd `browse` {g}) and open (cmd `open` {g}). On the shelf the host doesn't ask the game for phone views: `st.lay='none'`, `st.info='Top Shelf'`.
+- **Phone shelf** (`#pShelf`, `fillShelf()`): the boxes as a list; everyone sees which one is pulled out (`st.shelf`), only the ★ Host can tap (cmd `browse` {g}) and open (cmd `open` {g}). On the shelf the host doesn't ask the game for phone views: `st.lay='none'`, `st.info='Game Closet'`.
 - **Adding a game:** add it to `GAMES`, give it a `BOXES` entry (colour, players, length, one-line blurb) and an `#ic-<name>` icon symbol in `index.html`.
 - Game picker row removed from Game setup (the shelf replaces it). ☰ Menu "Back to lobby" is now "Game settings".
 - Tests (scratchpad `e2e/`): `shelf-e2e.mjs` (host + 2 phones: shelf → phone pick → open → back → keyboard → menu mid-game → golf starts) and `regress2.mjs` (each game with the Couch player, opened from the shelf).
@@ -126,7 +126,7 @@ Nolan picked the name **Top Shelf** and the "game closet" theme from 4 direction
 - **Game picker:** (replaced by the shelf on 2026-12-21; `_game` handling left in `runCmd`/`bigSet` but no longer shown). `useGame(name)` swaps the module (created once, kept in `mods`), rebuilds tuning sliders, loads that game's saved settings (`party-tune-<game>`), re-runs `newPlayer` for everyone. The big screen remembers the last game (`party-game`). A `setup` command carrying a different `_game` only switches games (the other values were for the old game).
 - **Back to lobby:** ☰ Menu button on the big screen and the ★ Host phone (`cmd 'lobby'`, `toLobby()`): back to the lobby to change games or settings; scores reset.
 - **Everyone at once:** shell phase `'all'` (`S.allTurn()`): no `turn`, anyone's input goes to `game.onInput`; the bottom bar uses `game.bannerAll()`.
-- Name/branding: Top Shelf since 2026-12-21 (see the Top Shelf section). Supabase project is still named "Pocket Tee".
+- Name/branding: Game Closet since 2026-12-21 (see the Game Closet section). Supabase project is still named "Pocket Tee".
 - Browser test: scratchpad `tanks-e2e.mjs` + `mock-supabase.js` (BroadcastChannel stand-in), served with `python3 -m http.server 8765`. Playwright's own browser download didn't match; launch with `executablePath` of the cached `chromium_headless_shell-1255`.
 
 ## To revisit with Nolan

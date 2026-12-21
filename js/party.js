@@ -241,7 +241,7 @@ function push(){
     if(lay==='sling')localSling.update(game.phoneView('local'));else if(lay==='build')localBuild.update(game.phoneView('local'),game.sharedMap&&game.sharedMap());
     else localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap())}
   if(!rr)return;
-  rr.presence({role:'host',code,st:{ph:phase,turn,round:sh?'shelf':game.round(),info:sh?'Top Shelf':game.info(),lay:sh?'none':game.layout,lo:sh?{}:game.layoutOpts(),shelf:sh?shelfSel:null,
+  rr.presence({role:'host',code,st:{ph:phase,turn,round:sh?'shelf':game.round(),info:sh?'Game Closet':game.info(),lay:sh?'none':game.layout,lo:sh?{}:game.layoutOpts(),shelf:sh?shelfSel:null,
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
     pv,dv:decorate(sh?{}:game.phoneView(null),null,lead),sc:phoneScores(),v:APP_V,map:!sh&&game.sharedMap?game.sharedMap():null,
@@ -1093,8 +1093,8 @@ $('#joinForm').addEventListener('submit',e=>{
 resize();requestAnimationFrame(loop);
 room=Net.init()||null;
 $('#siteUrl').textContent=$('#shelfUrl').textContent=location.host+location.pathname.replace(/index\.html$/,'');
-// Title screen: the games' boxes stacked on top of the lid (last game on the bottom).
-$('#pile').innerHTML=GAMES.slice().reverse().map(([k,t],i)=>`<i style="--c:${boxOf(k).c};--w:${[78,90,70,84][i%4]}%;--r:${[-1.5,1,-0.5,1.5][i%4]}deg"><svg class="ic"><use href="#ic-${k}"/></svg>${esc(t)}</i>`).join('');
+// Title screen: every game's box on the closet shelf, face out.
+$('#pile').innerHTML=GAMES.map(([k,t],i)=>`<i style="--c:${boxOf(k).c};--r:${[-2,1.5,-1,2,-1.5][i%5]}deg;--d:${i*.08}s"><svg class="ic"><use href="#ic-${k}"/></svg><b>${esc(t)}</b></i>`).join('');
 $('#roomNote').textContent=room?'Host on a TV or laptop, then join from each phone.':'Couldn’t load the connection library. Check your internet and reload.';
 if(!room)$('#bJoin').disabled=true;
 // Offer a one-tap rejoin for a game this phone was in during the last 4 hours.

@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Top Shelf</title>
+<title>Game Closet</title>
 <!-- Bump app-v (and the ?v= on the files below) on every deploy: phones compare it with the big screen's and reload. -->
-<meta name="app-v" content="24">
+<meta name="app-v" content="25">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Bungee&family=Barlow:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=24">
+<link rel="stylesheet" href="style.css?v=25">
 </head><body>
 <canvas id="cv" aria-label="Game screen"></canvas>
 
@@ -18,34 +18,42 @@
   <symbol id="ic-forts" viewBox="0 0 24 24"><path d="M3 21 V8 H6 V10 H8 V8 H11 V10 H13 V8 H16 V10 H18 V8 H21 V21 Z" fill="currentColor"/><path d="M10 21 V16 a2 2 0 0 1 4 0 V21 Z" fill="#000" opacity=".35"/></symbol>
 </svg>
 
-<!-- Title screen: a game closet. The title is printed on a board-game lid; the games' boxes are stacked on top. -->
+<!-- Title screen: the game closet. The door swings open on load; inside, a shelf with every game and the title box below. -->
 <section id="start" class="layer on">
   <div class="closet">
-    <div class="pile" id="pile" aria-hidden="true"></div>
-    <div class="card lidcard">
-      <h1>Top <span>Shelf</span></h1>
-      <p class="lede">Party games for the whole room. One screen shows the game; everyone plays on their phone.</p>
-      <div class="stack" id="choose">
-        <button class="go" id="bRejoin" hidden></button>
-        <button class="go" id="bHost">Host on this screen</button>
-        <button class="brown" id="bJoin">Join with my phone</button>
-        <p class="note" id="roomNote">Connecting…</p>
+    <div class="doorway">
+      <div class="inside">
+        <div class="bulb" aria-hidden="true"></div>
+        <div class="games" id="pile" aria-hidden="true"></div>
+        <div class="plank" aria-hidden="true"></div>
+        <div class="card lidcard">
+          <h1>Game <span>Closet</span></h1>
+          <p class="lede">Party games for the whole room. One screen shows the game; everyone plays on their phone.</p>
+          <div class="stack" id="choose">
+            <button class="go" id="bRejoin" hidden></button>
+            <button class="go" id="bHost">Host on this screen</button>
+            <button class="brown" id="bJoin">Join with my phone</button>
+            <p class="note" id="roomNote">Connecting…</p>
+          </div>
+          <form class="stack" id="joinForm" hidden>
+            <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" aria-label="Room code">
+            <input id="pname" maxlength="12" placeholder="Your name" autocomplete="off" aria-label="Your name">
+            <p class="err" id="jerr"></p>
+            <div class="row"><button class="go" type="submit" style="flex:1">Join game</button><button class="alt" type="button" id="bBack">Back</button></div>
+          </form>
+        </div>
+        <div class="plank" aria-hidden="true"></div>
       </div>
-      <form class="stack" id="joinForm" hidden>
-        <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" aria-label="Room code">
-        <input id="pname" maxlength="12" placeholder="Your name" autocomplete="off" aria-label="Your name">
-        <p class="err" id="jerr"></p>
-        <div class="row"><button class="go" type="submit" style="flex:1">Join game</button><button class="alt" type="button" id="bBack">Back</button></div>
-      </form>
+      <div class="door" aria-hidden="true"><span class="plaque">Game Closet</span><i class="knob"></i></div>
     </div>
-    <div class="plank" aria-hidden="true"></div>
+    <div class="spill" aria-hidden="true"></div>
   </div>
 </section>
 
 <!-- The shelf: the room's home on the big screen. Phones join here once and stay all night; pick a box to open its game. -->
 <section id="shelf" class="layer">
   <div class="sh-top">
-    <div><div class="logo">Top<span>Shelf</span></div><h2>What are we playing?</h2></div>
+    <div><div class="logo">Game<span>Closet</span></div><h2>What are we playing?</h2></div>
     <div class="sh-join"><span>Join at <b id="shelfUrl"></b> with code</span><div class="big" id="shelfCode">----</div></div>
   </div>
   <div class="sh-who"><div id="shelfPlayers"></div><p class="note" id="shelfNote">The first phone to join is the <b>★ Host</b> and can pick too.</p></div>
@@ -57,7 +65,7 @@
 </section>
 
 <header id="hud">
-  <div class="logo">Top<span>Shelf</span></div>
+  <div class="logo">Game<span>Closet</span></div>
   <div id="chips"></div>
   <button class="alt sm" id="bMenu" aria-expanded="false" aria-controls="menu">Menu</button>
   <div class="joincode">Join code <b id="hudCode">----</b></div>
@@ -163,11 +171,11 @@
 </template>
 
 <!-- Load order matters: connection layer, then games, then the party shell that runs them. -->
-<script src="js/net.js?v=24"></script>
-<script src="js/sfx.js?v=24"></script>
-<script src="js/games/golf.js?v=24"></script>
-<script src="js/games/tanks.js?v=24"></script>
-<script src="js/lib/planck.min.js?v=24"></script>
-<script src="js/games/forts.js?v=24"></script>
-<script src="js/party.js?v=24"></script>
+<script src="js/net.js?v=25"></script>
+<script src="js/sfx.js?v=25"></script>
+<script src="js/games/golf.js?v=25"></script>
+<script src="js/games/tanks.js?v=25"></script>
+<script src="js/lib/planck.min.js?v=25"></script>
+<script src="js/games/forts.js?v=25"></script>
+<script src="js/party.js?v=25"></script>
 </body></html>
