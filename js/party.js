@@ -15,7 +15,7 @@ const COLORS=['#ff4338','#ffd23f','#3fa7ff','#c86bff','#ff8c42','#2ee6c9','#ff6f
 // A phone checks in every 4 s; silent for 9 s = away. Away on their turn for 8 s more = skipped.
 const QUIET_MS=9000,AWAY_MS=500,SKIP_AWAY_MS=8000,LOBBY_DROP_MS=20000;
 let mode='start',room=null,rr=null,code='';
-// phase: 'lobby' → ['setup' (players build the next round on their phones)] → 'turn' (waiting on the current player)
+// phase: 'shelf' (picking a game; phones join here) → 'lobby' → ['setup' (players build the next round on their phones)] → 'turn' (waiting on the current player)
 //        → 'busy' (shot/move playing out) → … → 'done' (scoreboard)
 //        'all' = everyone plays at once (tanks volleys): no one player is up, anyone's input goes to the game.
 let phase='lobby',turn=null,joinSeq=0;
@@ -30,6 +30,12 @@ const S={players,toast,nextTurn,allTurn,push,banner:updateBanner,
   get phase(){return phase},set phase(v){phase=v}};
 // The games in the collection, in the order the lobby's Game picker lists them. The big screen remembers the last one.
 const GAMES=[['golf','Golf'],['tanks','Tanks'],['forts','Forts']].filter(g=>Games[g[0]]);
+// The shelf (game library): each game's box colour and what's printed on its lid. Icons are #ic-<name> in index.html.
+const BOXES={
+  golf:{c:'#3c8d4f',p:'1–8 players',l:'3, 9 or 18 holes',d:'Everyone builds the hole on their phone, then tees off. Call each other’s shots to earn heckle cards.'},
+  tanks:{c:'#c4441f',p:'2–8 players',l:'Best of 3, 5 or 7',d:'Everyone fires at once; last tank standing takes the round. Teams, supply crates and meteors.'},
+  forts:{c:'#2b8c8c',p:'1–8 players',l:'Build, then battle',d:'Build a block fort in secret and hide your soldiers, then knock theirs over with a catapult.'}};
+const boxOf=k=>BOXES[k]||{c:'#7a4a8c',p:'',l:'',d:''};
 const mods={};let GAME='',game=null,W=null;
 window._party={get game(){return game},players};   // for the browser tests (and poking around in the console)
 
@@ -55,7 +61,7 @@ const clampN=(v,a,b)=>Math.max(a,Math.min(b,v));
 addEventListener('resize',resize);
 function render(dt){
   if(mode==='phone')return;camera(dt||0);
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#0c0e0b';ctx.fillRect(0,0,innerWidth,innerHeight);
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#110b07';ctx.fillRect(0,0,innerWidth,innerHeight);
   ctx.setTransform(dpr*sc,0,0,dpr*sc,dpr*ox,dpr*oy);
   game.render(ctx);
 }
@@ -121,10 +127,46 @@ function toLobby(){
   if(game.toLobby)game.toLobby();else game.regenerate();for(const p of players.values())game.newPlayer(p);
   setupUI($('#lobbyOpts'),setupList(),bigSet);chips();lobbyList();updateBanner();push();
 }
+/* ---------- the shelf (game library) ----------
+   The room's home: the big screen shows every game as a box on a shelf. Players join here once and stay in the
+   room all night; picking a box opens that game's lobby (settings), and "Back to the shelf" returns here. */
+let shelfSel=0;
+function drawShelf(){
+  const row=$('#shelfRow');
+  if(!row.childElementCount){
+    GAMES.forEach(([k,t],i)=>{const B=boxOf(k),b=document.createElement('button');b.className='gbox';b.style.setProperty('--c',B.c);b.setAttribute('role','option');
+      b.innerHTML=`<span class="sp">${esc(t)}</span><span class="lid"><svg class="ic"><use href="#ic-${k}"/></svg><b>${esc(t)}</b><small>${esc(B.p)} · ${esc(B.l)}</small><em>${esc(B.d)}</em><span class="open">Open the box</span></span>`;
+      b.onclick=()=>{if(shelfSel===i)openGame(i);else{shelfSel=i;drawShelf();push();Sfx.play('tap')}};row.appendChild(b)});
+    for(let i=0;i<2;i++){const g=document.createElement('div');g.className='gbox ghost';g.innerHTML='<span class="sp">Coming soon</span>';row.appendChild(g)}}
+  row.querySelectorAll('.gbox:not(.ghost)').forEach((b,i)=>{b.classList.toggle('sel',i===shelfSel);b.setAttribute('aria-selected',i===shelfSel)});
+}
+function showShelf(){
+  phase='shelf';turn=null;document.body.classList.add('onShelf');$('#shelf').classList.add('on');
+  shelfSel=Math.max(0,GAMES.findIndex(g=>g[0]===GAME));drawShelf();lobbyList();
+}
+// Back to the shelf from anywhere (menu, lobby, final scores). The game that was running is reset; players stay.
+function toShelf(){
+  if(mode!=='host'||phase==='shelf')return;setMenu(false);
+  $('#scores').classList.remove('on');$('#lobby').classList.remove('on');
+  if(game.toLobby)game.toLobby();else game.regenerate();
+  showShelf();push();Sfx.play('whoosh');
+}
+// Take a box down: switch to that game and show its lobby.
+function openGame(i){
+  const g=GAMES[i];if(mode!=='host'||phase!=='shelf'||!g)return;
+  $('#shelf').classList.remove('on');document.body.classList.remove('onShelf');
+  useGame(g[0]);toLobby();resize();Sfx.play('thud');
+}
 function skipRound(){if($('#lobby').classList.contains('on')){game.regenerate();chips();push()}else newRound()}
 // Commands from the ★ Host phone (or the big-screen menu).
 function runCmd(m){
   if(!m)return;
+  if(phase==='shelf'){   // on the shelf only these make sense
+    if(m.c==='browse'){const i=+m.g;if(GAMES[i]&&i!==shelfSel){shelfSel=i;drawShelf();push();Sfx.play('tap')}}
+    else if(m.c==='open')openGame(+m.g);
+    else if(m.c==='sound'){Sfx.setMuted(!Sfx.muted);soundLbl();push()}
+    return}
+  if(m.c==='shelf'){toShelf();return}
   if(m.c==='start')teeOff();
   else if(m.c==='next'&&phase==='done')newRound();
   else if(m.c==='reset')resetRound();
@@ -141,13 +183,16 @@ function runCmd(m){
 
 /* ---------- big-screen UI ---------- */
 function chips(){
+  if(phase==='shelf')return;   // the top bar is hidden on the shelf
   const lead=leaderId();
   $('#chips').innerHTML=[...players.entries()].map(([id,p])=>{const c=game.chip(p);
     return`<span class="chip${id===turn?' turn':''}${c.done?' done':''}${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)} · ${p.away?'away':esc(c.text)}</span>`}).join('');
 }
 function lobbyList(){
   const lead=leaderId();
-  $('#lobbylist').innerHTML=players.size?[...players.entries()].map(([id,p])=>`<span class="chip${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)}</span>`).join(''):'<span class="note">No players yet.</span>';
+  const list=[...players.entries()].map(([id,p])=>`<span class="chip${p.away?' away':''}"><span class="dot" style="background:${p.color}"></span>${id===lead?'★ ':''}${esc(p.name)}</span>`).join('');
+  $('#lobbylist').innerHTML=list||'<span class="note">No players yet.</span>';
+  $('#shelfPlayers').innerHTML=list||'<span class="note">Nobody’s here yet. Grab your phones!</span>';
   $('#bTee').disabled=!players.size;
 }
 function updateBanner(){
@@ -180,6 +225,8 @@ function showScores(){
 // Lobby and scoreboard wording depends on who the ★ Host is, so the shell adds it here.
 function decorate(v,id,lead){
   v={...v};const ln=lead?players.get(lead).name:'';
+  if(phase==='shelf'){if(id&&id===lead){v.t='You’re the ★ Host!';v.s='Pick a game off the shelf, then open the box.'}
+    else{v.t='You’re in!';v.s=ln?`${ln} is picking a game.`:'Waiting for a game to be picked.'}}
   if(phase==='lobby'){if(id&&id===lead){v.t='You’re the ★ Host!';v.s='Set up the game, then tap Start when everyone’s in.'}else v.s=ln?`Waiting for ${ln} to start.`:'Waiting for the big screen to start.'}
   if(phase==='done'&&id!==lead&&ln)v.s=(v.s?v.s+' · ':'')+`${ln} moves on`;
   return v;
@@ -188,20 +235,20 @@ const tuneVals={};
 // Everything phones need, in one message: their status text and controls, which layout, who the ★ Host is.
 function push(){
   if(mode!=='host')return;
-  const lead=leaderId(),pv={};
-  for(const id of players.keys())if(id!=='local')pv[id]=decorate(game.phoneView(id),id,lead);
-  if(localCtl&&players.has('local')){const lay=game.layout||'swipe';for(const l of [lSwipe,lSling,lBuild])l.hidden=l.dataset.layout!==lay;
+  const lead=leaderId(),pv={},sh=phase==='shelf';   // on the shelf no game is running: phones get the shelf, not a game view
+  for(const id of players.keys())if(id!=='local')pv[id]=decorate(sh?{}:game.phoneView(id),id,lead);
+  if(localCtl&&players.has('local')&&!sh){const lay=game.layout||'swipe';for(const l of [lSwipe,lSling,lBuild])l.hidden=l.dataset.layout!==lay;
     if(lay==='sling')localSling.update(game.phoneView('local'));else if(lay==='build')localBuild.update(game.phoneView('local'),game.sharedMap&&game.sharedMap());
     else localCtl.update(game.phoneView('local'),game.layoutOpts(),game.sharedMap&&game.sharedMap())}
   if(!rr)return;
-  rr.presence({role:'host',code,st:{ph:phase,turn,round:game.round(),info:game.info(),lay:game.layout,lo:game.layoutOpts(),
+  rr.presence({role:'host',code,st:{ph:phase,turn,round:sh?'shelf':game.round(),info:sh?'Top Shelf':game.info(),lay:sh?'none':game.layout,lo:sh?{}:game.layoutOpts(),shelf:sh?shelfSel:null,
     leader:lead,nx:phase==='done'?game.scores().next:'',
     pl:[...players.entries()].filter(([id])=>id!=='local').map(([id,p])=>({id,n:p.name,c:p.color})),
-    pv,dv:decorate(game.phoneView(null),null,lead),sc:phoneScores(),v:APP_V,map:game.sharedMap?game.sharedMap():null,
+    pv,dv:decorate(sh?{}:game.phoneView(null),null,lead),sc:phoneScores(),v:APP_V,map:!sh&&game.sharedMap?game.sharedMap():null,
     menu:lead?{snd:!Sfx.muted,su:phase==='lobby'?setupList():null,t:(game.tunables||[]).filter(t=>t.menu!==false).map(t=>({k:t.key,l:t.label,tg:!!t.toggle,lb:!!t.lobby,d:t.desc||'',min:t.min,max:t.max,step:t.step,v:tuneVals[t.key],x:t.fmt?t.fmt(tuneVals[t.key]):String(tuneVals[t.key])}))}:null}}).catch(()=>{});
 }
 // The scoreboard for phones (names/colours/numbers only, kept small).
-function phoneScores(){if(phase==='lobby'||!game.scores)return null;const s=game.scores();
+function phoneScores(){if(phase==='lobby'||phase==='shelf'||!game.scores)return null;const s=game.scores();
   return{cols:s.cols,rows:s.rows.map(r=>({n:r.name,c:r.color,v:r.vals}))}}
 // If the big screen runs a newer copy of the game than this phone (browser cache), the phone reloads itself
 // (at most twice in 2 minutes, so a stubborn cache can't loop).
@@ -210,10 +257,10 @@ function checkVersion(v){if(!v||v===APP_V||mode!=='phone')return;
   const k='party-reload',r=JSON.parse(sessionStorage.getItem(k)||'[]').filter(t=>Date.now()-t<120000);
   if(r.length>=2)return;r.push(Date.now());sessionStorage.setItem(k,JSON.stringify(r));location.reload()}
 async function startHost(){
-  mode='host';keepAwake();$('#start').classList.remove('on');$('#hud').classList.add('on');$('#lobby').classList.add('on');chips();updateBanner();resize();
+  mode='host';keepAwake();$('#start').classList.remove('on');$('#hud').classList.add('on');showShelf();updateBanner();resize();
   const L='BCDFGHJKLMNPQRSTVWXZ';code=Array.from({length:4},()=>L[Math.floor(Math.random()*L.length)]).join('');
-  $('#lobbycode').textContent=$('#hudCode').textContent=code;
-  if(!room){$('#lobbyErr').textContent='Phones can’t connect in this view. You can still play on this screen.';return}
+  $('#lobbycode').textContent=$('#hudCode').textContent=$('#shelfCode').textContent=code;
+  if(!room){$('#lobbyErr').textContent=$('#shelfErr').textContent='Phones can’t connect in this view. You can still play on this screen.';return}
   $('#lobbyNet').textContent='Connecting…';rr=await Net.openRoom(code);watchConn($('#lobbyErr'));
   rr.onPeers(sync,e=>{$('#lobbyErr').textContent='Connection lost ('+e.code+'). Reload to reconnect.'});
   setInterval(()=>{sync();push()},1000);
@@ -242,20 +289,28 @@ function sync(){
   }
   for(const [id,p] of [...players]){if(id==='local'||best.has(id))continue;
     if(!p.away&&now-p.seen>AWAY_MS){p.away=true;changed=true}
-    if(phase==='lobby'&&now-p.seen>LOBBY_DROP_MS){removePlayer(id);changed=true}}
+    if((phase==='lobby'||phase==='shelf')&&now-p.seen>LOBBY_DROP_MS){removePlayer(id);changed=true}}
   // Don't stall the game on someone who's away if another player can go.
   const cur=players.get(turn);
   if(phase==='turn'&&cur&&cur.away&&now-cur.seen>SKIP_AWAY_MS&&game.pickNext()!==turn)nextTurn();
   if(changed){chips();lobbyList();push()}
+  $('#shelfErr').textContent=$('#lobbyErr').textContent;
   const all=rr.peers();$('#lobbyNet').textContent=rr.connected()?`Live · ${all.length} screen${all.length===1?'':'s'} connected`:'Connecting…';
 }
 $('#bHost').onclick=()=>{Sfx.unlock();startHost()};
 $('#bTee').onclick=teeOff;
 $('#bNext').onclick=()=>runCmd({c:'next'});
-$('#bLocal').onclick=$('#mLocal').onclick=()=>{
-  if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=$('#mLocal').disabled=true;push()};
+$('#bLocal').onclick=$('#mLocal').onclick=$('#sLocal').onclick=()=>{
+  if(players.has('local'))return;addPlayer('local','Couch');$('#lpad').classList.add('on');$('#bLocal').disabled=$('#mLocal').disabled=$('#sLocal').disabled=true;push()};
+$('#bShelfL').onclick=$('#bShelfS').onclick=()=>runCmd({c:'shelf'});
 addEventListener('keydown',e=>{
   if(mode!=='host')return;if(e.key==='Escape')setMenu(false);
+  // The shelf works from a keyboard or TV remote: arrows pick a box, Enter opens it.
+  if(phase==='shelf'){
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();shelfSel=(shelfSel+(e.key==='ArrowLeft'?-1:1)+GAMES.length)%GAMES.length;
+      drawShelf();push();Sfx.play('tap');const b=$('#shelfRow').children[shelfSel];if(b)b.focus()}
+    else if(e.key==='Enter'){e.preventDefault();openGame(shelfSel)}
+    return}
   if(localCtl&&turn==='local'&&phase==='turn'&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){localCtl.nudge(e.key==='ArrowLeft'?-3:3);e.preventDefault()}
   if(phase==='done'&&(e.key===' '||e.key==='Enter')){e.preventDefault();newRound()}
 });
@@ -267,6 +322,7 @@ $('#bMenu').onclick=()=>setMenu(menu.hidden);$('#mClose').onclick=()=>setMenu(fa
 $('#mReset').onclick=()=>{runCmd({c:'reset'});setMenu(false)};
 $('#mSkip').onclick=()=>{runCmd({c:'skip'});setMenu(false)};
 $('#mLobby').onclick=()=>{runCmd({c:'lobby'});setMenu(false)};
+$('#mShelf').onclick=()=>{runCmd({c:'shelf'});setMenu(false)};
 const soundLbl=()=>{$('#mSound').textContent=Sfx.muted?'Off':'On'};soundLbl();
 $('#mSound').onclick=()=>{runCmd({c:'sound'});Sfx.play('turn')};
 // Tuning: sliders come from the game; values are saved on this computer.
@@ -286,6 +342,7 @@ function applyTune(t,v,save){
 function useGame(name){
   if(!Games[name])name=GAMES[0][0];
   GAME=name;game=mods[name]||(mods[name]=Games[name](S));W=game.words;cam=null;
+  $('#lobbyGame').textContent=(GAMES.find(g=>g[0]===name)||['',''])[1];
   try{localStorage.setItem('party-game',name)}catch(e){}
   $('#bTee').textContent=W.start;$('#mReset').textContent=$('#pmReset').textContent=W.reset;$('#mSkip').textContent=$('#pmSkip').textContent=W.newRound;
   TKEY='party-tune-'+GAME;saved={};try{saved=JSON.parse(localStorage.getItem(TKEY)||'{}')}catch(e){}
@@ -302,10 +359,9 @@ function useGame(name){
   chips();lobbyList();updateBanner();push();
 }
 // Game setup (lobby): the big-screen card and the ★ Host phone show the same panel (game.setup lists the settings).
-// The first row picks the game itself (value = its place in GAMES).
+// The game itself is picked on the shelf, not here.
 function setupList(){
-  const pick=GAMES.length>1?[{k:'_game',l:'Game',d:'',type:'choice',opts:GAMES.map((g,i)=>[i,g[1]]),parent:'',v:GAMES.findIndex(g=>g[0]===GAME)}]:[];
-  return pick.concat((game.setup||[]).map(tuneOf).filter(t=>t&&t.su).map(t=>({k:t.key,l:t.label,d:t.desc||'',type:t.su.type,opts:t.su.opts,parent:t.su.parent||'',v:tuneVals[t.key]})))}
+  return((game.setup||[]).map(tuneOf).filter(t=>t&&t.su).map(t=>({k:t.key,l:t.label,d:t.desc||'',type:t.su.type,opts:t.su.opts,parent:t.su.parent||'',v:tuneVals[t.key]})))}
 const bigSet=(k,v)=>{if(k==='*'){runCmd({c:'setupDefaults'});return}if(k==='_game'){const g=GAMES[+v];if(g&&phase==='lobby')useGame(g[0]);return}const t=tuneOf(k);if(t)applyTune(t,v,true)};
 // Builds the panel once per box, then only updates which buttons are lit. set(key,value); set('*') = defaults.
 // pend: values just tapped on this device, shown until the big screen confirms them (so quick taps don't flicker back).
@@ -879,7 +935,7 @@ function phoneRender(){
   if(st&&st!==lastHostSt){lastHostSt=st;lastHostAt=Date.now()}
   if(!st){$('#pstatus').textContent='Finding the game…';const hosts=pe.filter(p=>p.presence&&p.presence.role==='host').map(p=>p.presence.code);
     $('#psub').textContent=hosts.length?`Code ${code} not found. Open games: ${hosts.join(', ')}`:`No game screen found yet (${pe.length} connected). Keep the big screen open.`;
-    pctl.update({},{});$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pScoreBtn').hidden=true;$('#pScoreInline').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
+    pctl.update({},{});$('#pShelf').hidden=true;$('#pBack').hidden=true;$('#pcrown').hidden=true;$('#pMenuBtn').hidden=true;$('#pScoreBtn').hidden=true;$('#pScoreInline').hidden=true;$('#pGo').hidden=true;$('#pOpts').hidden=true;return}
   if(st.round!==lastRound){lastRound=st.round;pctl.resetAim()}
   checkVersion(st.v);
   const mine=(st.pl||[]).find(x=>x.id===pid);
@@ -887,9 +943,11 @@ function phoneRender(){
   document.querySelectorAll('#phone .layout').forEach(l=>{l.hidden=l.dataset.layout!==(st.lay||'swipe')});
   $('#pdot').style.background=mine?mine.c:'#555';$('#pinfo').textContent=`${st.info||''} · Code ${code}`;
   $('#pstatus').textContent=v.t||'';$('#psub').textContent=v.s||'';
-  if(st.lay==='sling')psl.update(v);else if(st.lay==='build')pbd.update(v,st.map);else pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
+  if(st.lay==='sling')psl.update(v);else if(st.lay==='build')pbd.update(v,st.map);else if(st.lay!=='none')pctl.update(v,st.lo,st.map);$('#psub').classList.toggle('warn',!!v.warn);
   // ★ Host controls
-  const lead=st.leader===pid;$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead;
+  const lead=st.leader===pid,onShelf=st.ph==='shelf';$('#pcrown').hidden=!lead;$('#pMenuBtn').hidden=!lead||onShelf;
+  $('#pShelf').hidden=!onShelf;if(onShelf)fillShelf(st,lead);
+  $('#pBack').hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   const go=$('#pGo');go.hidden=!(lead&&(st.ph==='lobby'||st.ph==='done'));
   go.textContent=st.ph==='lobby'?'Start game':st.nx||'Next';go.dataset.c=st.ph==='lobby'?'start':'next';
   fillOpts(lead&&st.ph==='lobby'&&st.menu);
@@ -904,6 +962,20 @@ function phoneRender(){
   try{localStorage.setItem('party-last',JSON.stringify({code,name:pName,t:Date.now()}))}catch(e){}
 }
 $('#pGo').onclick=e=>sendCmd(e.currentTarget.dataset.c);
+$('#pBack').onclick=()=>sendCmd('shelf');
+// The shelf on the phone: everyone sees the boxes and which one is pulled out; only the ★ Host can pick and open.
+// pSel = the box this phone just tapped, shown until the big screen agrees (or 2.5 s pass).
+let pSel=null,pSelAt=0;
+function fillShelf(st,lead){
+  const list=$('#psList');
+  if(!list.childElementCount)GAMES.forEach(([k,t],i)=>{const B=boxOf(k),b=document.createElement('button');b.className='pbox';b.style.setProperty('--c',B.c);
+    b.innerHTML=`<svg class="ic"><use href="#ic-${k}"/></svg><span class="pt"><b>${esc(t)}</b><small>${esc(B.p)} · ${esc(B.l)}</small><em>${esc(B.d)}</em></span>`;
+    b.onclick=()=>{if(!list.classList.contains('lead'))return;pSel=i;pSelAt=Date.now();sendCmd('browse',{g:i});if(lastHostSt)fillShelf(lastHostSt,true)};list.appendChild(b)});
+  if(pSel!==null&&(pSel===st.shelf||Date.now()-pSelAt>2500))pSel=null;
+  const sel=pSel??st.shelf??0;list.classList.toggle('lead',lead);
+  [...list.children].forEach((b,i)=>{b.classList.toggle('sel',i===sel);b.setAttribute('aria-pressed',i===sel)});
+  const o=$('#pOpen'),g=GAMES[sel];o.hidden=!lead||!g;if(g){o.textContent=`Open ${g[1]}`;o.onclick=()=>sendCmd('open',{g:sel})}
+}
 // Names come from other players: built with textContent, never as HTML.
 function fillScores(box,sc,me){
   const key=JSON.stringify(sc)+me;if(box.dataset.k===key)return;box.dataset.k=key;box.innerHTML='';
@@ -962,6 +1034,7 @@ $('#pMenuBtn').onclick=()=>setPMenu(true);$('#pmClose').onclick=()=>setPMenu(fal
 $('#pmReset').onclick=()=>{sendCmd('reset');setPMenu(false)};
 $('#pmSkip').onclick=()=>{sendCmd('skip');setPMenu(false)};
 $('#pmLobby').onclick=()=>{sendCmd('lobby');setPMenu(false)};
+$('#pmShelf').onclick=()=>{sendCmd('shelf');setPMenu(false)};
 $('#pmSound').onclick=()=>sendCmd('sound');
 function fillPMenu(m){
   if(!m)return;$('#pmSound').textContent=m.snd?'On':'Off';
@@ -1019,7 +1092,9 @@ $('#joinForm').addEventListener('submit',e=>{
 /* ---------- boot ---------- */
 resize();requestAnimationFrame(loop);
 room=Net.init()||null;
-$('#siteUrl').textContent=location.host+location.pathname.replace(/index\.html$/,'');
+$('#siteUrl').textContent=$('#shelfUrl').textContent=location.host+location.pathname.replace(/index\.html$/,'');
+// Title screen: the games' boxes stacked on top of the lid (last game on the bottom).
+$('#pile').innerHTML=GAMES.slice().reverse().map(([k,t],i)=>`<i style="--c:${boxOf(k).c};--w:${[78,90,70,84][i%4]}%;--r:${[-1.5,1,-0.5,1.5][i%4]}deg"><svg class="ic"><use href="#ic-${k}"/></svg>${esc(t)}</i>`).join('');
 $('#roomNote').textContent=room?'Host on a TV or laptop, then join from each phone.':'Couldn’t load the connection library. Check your internet and reload.';
 if(!room)$('#bJoin').disabled=true;
 // Offer a one-tap rejoin for a game this phone was in during the last 4 hours.
