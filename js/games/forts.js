@@ -13,8 +13,8 @@
    Building rules (the host decides; the phone's build pad previews the simple ones):
      - pieces snap to a grid of half-block cells inside your side's building area;
      - no overlaps; every piece rests on the floor or on a flat piece (not on a roof or a soldier);
-     - every soldier needs a clear view of the sky (nothing above him) or of the enemy side (nothing between him and
-       the enemy along one of his two rows), so he can always be reached. A block that would seal one in is refused;
+     - soldiers can go anywhere a block could, even boxed in: it's side view, so everyone can see where they are, and
+       the catapult can break walls down (Nolan, 2026-12-23; there used to be a must-be-reachable rule);
      - you can take back only your own pieces, and only when nothing sits on them.
    A side with no players (one player on their own) gets a robot-built fort, for target practice.
 
@@ -120,13 +120,6 @@ function free(g,t,c,r){const ty=TYPES[t];if(c<0||r<0||c+ty.w>C||r+ty.h>R)return 
   for(let dc=0;dc<ty.w;dc++)for(let dr=0;dr<ty.h;dr++)if(g.occ[(r+dr)*C+c+dc]!==0)return false;return true}
 function supported(g,t,c,r){if(r===0)return true;const ty=TYPES[t];
   for(let dc=0;dc<ty.w;dc++){const id=at(g,c+dc,r-1);if(id>0){const u=g.pieces.get(id);if(u&&TYPES[u.t].sup)return true}}return false}
-// Can a soldier standing at column c, rows r and r+1 be reached? Clear sky above, or a clear row to the enemy side.
-function openMan(g,team,c,r){
-  let sky=true;for(let y=r+2;y<R;y++)if(g.occ[y*C+c]!==0){sky=false;break}if(sky)return true;
-  const d=team===0?1:-1;
-  for(const y of [r,r+1]){let ok=true;for(let x=c+d;x>=0&&x<C;x+=d)if(g.occ[y*C+x]!==0){ok=false;break}if(ok)return true}
-  return false;
-}
 const slotName=s=>{for(const p of players.values())if(p.fs&&p.fs.slot===s)return p.name;return 'a teammate'};
 // Why this piece can't go here ('' = it can).
 function placeErr(team,t,c,r,slot){
@@ -134,11 +127,6 @@ function placeErr(team,t,c,r,slot){
   if(c<0||r<0||c+ty.w>C||r+ty.h>R)return 'That’s outside your building area.';
   if(!free(g,t,c,r))return 'Something’s already there.';
   if(!supported(g,t,c,r))return ty.sh==='man'?'Soldiers stand on the floor or on a flat block.':'It needs something flat underneath it.';
-  if(ty.sh==='man')return openMan(g,team,c,r)?'':'Soldiers need a clear view of the sky or the enemy side.';
-  fill(g,{t,c,r},-2);let bad=null;
-  for(const pc of g.pieces.values())if(pc.t===MAN_T&&!openMan(g,team,pc.c,pc.r)){bad=pc;break}
-  fill(g,{t,c,r},0);
-  if(bad)return `That would seal in ${bad.slot===slot?'your':bad.slot<0?'a':slotName(bad.slot)+'’s'} soldier. Leave him a view of the sky or the enemy side.`;
   return '';
 }
 function addPiece(team,t,c,r,slot){
